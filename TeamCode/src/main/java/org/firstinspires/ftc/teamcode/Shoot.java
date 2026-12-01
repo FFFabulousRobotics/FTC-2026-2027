@@ -1,7 +1,7 @@
 package org.firstinspires.ftc.teamcode;
 
 import com.bylazar.configurables.annotations.Configurable;
-import com.pedropathing.geometry.Pose;
+import com.pedropathing.math.Pose;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
@@ -18,16 +18,17 @@ import org.firstinspires.ftc.teamcode.Auto.Position;
 
 @Configurable
 public class Shoot {
-    // 今年 Shoot Encoder Test 实测参数；转速 ticks/s，积分按秒累计。
-    public static double P = 0.00018194;
-    public static double I = 0.00021886;
+    // 与去年 Shooter 一致：右编码器反馈，P + 前馈，转速单位 ticks/s。
+    public static double P = 0.0092;
+    // 保留给独立 ShootEncoderTest 的参数入口；正式调速只使用 P、F。
+    public static double I = 0.00000000;
     public static double D = 0.00000000;
-    public static double F = 0.00036389;
+    public static double F = 0.00020;
     public static final double MAX_TARGET_VELOCITY_TICKS_S = 1900.0;
     // 当前背板初始位置，正式程序和测试共用。
     public static final double BOARD_INITIAL_POSITION = 0.399;
-    public static final double GATE_OPEN_POSITION = 0.3;
-    public static final double GATE_CLOSED_POSITION = 0.0;
+    public static final double GATE_OPEN_POSITION = 0.0;
+    public static final double GATE_CLOSED_POSITION = 0.3;
     // distance (inch)、target (ticks/s)、board；前五行为 Shoot Test 反复命中的标定点。
     // 转速与背板成对插值；100 inch 端点按末段趋势外推，尚未实测。
     // 低于 19.02 inch 或高于 100 inch 时使用最近端点。
@@ -42,9 +43,6 @@ public class Shoot {
     public static GoBildaPinpointDriver pp;
     private DcMotorEx leftflywheel, rightflywheel;
     private double targetVelocity, measuredVelocity, flywheelPower;
-    private double integralPower, previousVelocity, filteredDerivative;
-    private double previousTarget = -1;
-    private long lastVelocityUpdateNanos;
     private ServoImplEx board;
     private ServoImplEx gate;
     private Turret turret = new Turret();
@@ -146,7 +144,6 @@ public class Shoot {
         targetVelocity = 0;
         measuredVelocity = 0;
         flywheelPower = 0;
-        resetVelocityControl();
     }
 
     public static void initBoard(ServoImplEx board) {
@@ -198,7 +195,6 @@ public class Shoot {
         rightflywheel.setPower(0);
         targetVelocity = 0;
         flywheelPower = 0;
-        resetVelocityControl();
         gateClose();
     }
 
@@ -218,8 +214,8 @@ public class Shoot {
     public static double distance() {
         double CurrentX = pp.getPosX(DistanceUnit.INCH);
         double CurrentY = pp.getPosY(DistanceUnit.INCH);
-        double DeltaX = CurrentX - goal.getX();
-        double DeltaY = CurrentY - goal.getY();
+        double DeltaX = CurrentX - goal.x();
+        double DeltaY = CurrentY - goal.y();
         return Math.sqrt(DeltaX * DeltaX + DeltaY * DeltaY);
     }
     public double velocity() {
@@ -249,44 +245,18 @@ public class Shoot {
 
     /** 每轮调用：只读取右飞轮编码器，用同一份功率驱动两个飞轮。 */
     public void setVelocity(double ticksPerSecond) {
-        long now = System.nanoTime();
-        double dt = lastVelocityUpdateNanos == 0 ? 0.001
-                : Range.clip((now - lastVelocityUpdateNanos) / 1e9, 0.001, 0.1);
-        lastVelocityUpdateNanos = now;
-        targetVelocity = Range.clip(ticksPerSecond, 0.0, MAX_TARGET_VELOCITY_TICKS_S);
+        targetVelocity = Double.isFinite(ticksPerSecond)
+                ? Range.clip(ticksPerSecond, 0.0, MAX_TARGET_VELOCITY_TICKS_S) : 0.0;
         measuredVelocity = Math.abs(rightflywheel.getVelocity());
-        if (targetVelocity != previousTarget) {
-            previousTarget = targetVelocity;
-            previousVelocity = measuredVelocity;
-            filteredDerivative = 0;
-        }
         if (targetVelocity < 1.0) {
-            integralPower = filteredDerivative = flywheelPower = 0;
-            previousVelocity = measuredVelocity;
+            flywheelPower = 0;
         } else {
             double error = targetVelocity - measuredVelocity;
-            // 与标定测试相同：D 取实测速度负导数并滤波。
-            filteredDerivative += dt / (0.05 + dt)
-                    * (-(measuredVelocity - previousVelocity) / dt - filteredDerivative);
-            previousVelocity = measuredVelocity;
-            double feedAndFeedback = F * targetVelocity + P * error + D * filteredDerivative;
-            double candidate = Range.clip(integralPower + I * error * dt, -1, 1);
-            double raw = feedAndFeedback + candidate;
-            // 输出饱和时，仅允许积分向解除饱和的方向变化。
-            if ((raw >= 0 && raw <= 1) || (raw > 1 && error < 0) || (raw < 0 && error > 0)) {
-                integralPower = candidate;
-            }
-            flywheelPower = Range.clip(feedAndFeedback + integralPower, 0, 1);
+            // 去年同式：power = F * target + P * (target - measured)，输出限幅 0～1。
+            flywheelPower = Range.clip(F * targetVelocity + P * error, 0, 1);
         }
         leftflywheel.setPower(flywheelPower);
         rightflywheel.setPower(flywheelPower);
-    }
-
-    private void resetVelocityControl() {
-        integralPower = filteredDerivative = 0;
-        previousVelocity = measuredVelocity;
-        previousTarget = -1;
-        lastVelocityUpdateNanos = 0;
     }
 
     public double getMeasuredVelocity() {
@@ -359,7 +329,7 @@ public class Shoot {
         // 与 Shoot Test 标定一致，查表距离从 Pinpoint 参考点计算。
         // Turret.update 内部仍使用炮塔轴心偏移瞄准。
         MovingShotController.Result movingShot = movingShotController.update(
-                robotX, robotY, goal.getX(), goal.getY(),
+                robotX, robotY, goal.x(), goal.y(),
                 geometricAimOnly ? 0.0 : pp.getVelX(DistanceUnit.INCH),
                 geometricAimOnly ? 0.0 : pp.getVelY(DistanceUnit.INCH));
         Turret.AimResult aim;
@@ -377,7 +347,7 @@ public class Shoot {
         if (aim.manualOverride && aim.hasTarget) {
             turretYawTrimDeg[trimIndex] = aim.yawOffsetDeg;
         }
-        telemetry.addData("distance (in)", Math.hypot(goal.getX() - robotX, goal.getY() - robotY));
+        telemetry.addData("distance (in)", Math.hypot(goal.x() - robotX, goal.y() - robotY));
         telemetry.addData("shot distance (in)", movingShot.shootDistance);
         telemetry.addData("moving shot", movingShot.active ? "ON" : "STATIC");
         telemetry.addData("moving velocity (in/s)", "%.1f, %.1f",

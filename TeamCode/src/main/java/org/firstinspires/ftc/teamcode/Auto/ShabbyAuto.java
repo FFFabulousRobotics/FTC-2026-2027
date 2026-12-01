@@ -1,90 +1,74 @@
 package org.firstinspires.ftc.teamcode.Auto;
 
 import com.bylazar.configurables.annotations.Configurable;
-import com.pedropathing.follower.Follower;
-import com.pedropathing.geometry.BezierLine;
-import com.pedropathing.geometry.Pose;
-import com.pedropathing.paths.PathChain;
+import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
-import org.firstinspires.ftc.teamcode.PinpointLocalization;
-import org.firstinspires.ftc.teamcode.Shoot;
-import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
+import org.firstinspires.ftc.teamcode.PinpointLocalization;
+import org.firstinspires.ftc.teamcode.Shoot;
 
-/** 两个起点均向车身右侧移动，保持车身朝向；不启动射击或进球机构。 */
+/** 固定起点 1；loop 直接控制底盘向车身右侧移动，不使用 Pedro 路径。 */
 @Configurable
 @Autonomous(name = "ShabbyAuto", group = "Auto")
 public class ShabbyAuto extends OpMode {
-    public static double LEAVE_DISTANCE_IN = 19.0; // 48.26 cm，比原起点 2 的 12 inch 再增加 17.78 cm。
+    public static double LEAVE_DISTANCE_IN = 10.0;
     public static double MAX_POWER = 0.25;
     public static double MOVE_TIMEOUT_S = 4.0;
     public static double READY_TIMEOUT_S = 3.0;
 
     private enum State { WAITING, MOVING, DONE, FAILED }
-
+    private final DcMotor[] motors = new DcMotor[4]; // lf、rf、lb、rb
     private final PinpointLocalization localization = new PinpointLocalization();
-    private final ElapsedTime timer = new ElapsedTime();
     private final Shoot shoot = new Shoot();
-    private Follower follower;
-    private int selectedStart = 1;
-    private Pose startPose, leavePose;
+    private final ElapsedTime timer = new ElapsedTime();
+    private Pose startPose;
     private State state = State.WAITING;
     private String status = "等待开始";
     private boolean poseApplied;
+    private double originX, originY, rightX, rightY, movedRight;
 
     @Override
     public void init() {
-        follower = Constants.createFollower(hardwareMap);
-        follower.breakFollowing();
-        localization.initAuto(hardwareMap, new Pose(0, 0, 0));
+        String[] names = {"lf", "rf", "lb", "rb"};
+        for (int i = 0; i < motors.length; i++) {
+            motors[i] = hardwareMap.get(DcMotor.class, names[i]);
+            motors[i].setPower(0);
+            motors[i].setDirection(i == 0 || i == 3
+                    ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
+            motors[i].setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+            motors[i].setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        }
+        Pose configured = Position.START_POSE_1;
+        startPose = configured;
+        localization.initAuto(hardwareMap, startPose);
         shoot.initAiming(hardwareMap, false);
         shoot.useGeometricAiming();
     }
 
     @Override
     public void init_loop() {
-        if (gamepad1.aWasPressed()) selectedStart = 1;
-        if (gamepad1.bWasPressed()) selectedStart = 2;
+        stopDrive();
         localization.update();
-        applySelectedStart();
-        if (poseApplied && localization.isReady()) shoot.updateAiming(telemetry);
-        telemetry.addLine("A 起点 1 / B 起点 2；均向车身右侧移动");
-        telemetry.addData("Start", selectedStart);
-        Pose selected = selectedStart == 1 ? Position.START_POSE_1 : Position.START_POSE_2;
-        if (selected != null) {
-            telemetry.addData("Start (in, deg)", "%.2f, %.2f, %.2f",
-                    selected.getX(), selected.getY(), selected.getHeading());
-        } else {
-            telemetry.addLine("所选 START_POSE 尚未填写");
+        if (localization.isReady()) {
+            poseApplied = true;
+            shoot.updateAiming(telemetry);
         }
-        telemetry.addData("Leave distance (in)", LEAVE_DISTANCE_IN);
-        telemetry.addData("Pinpoint ready", localization.isReady());
+        telemetry.addLine("无需 A/B；START 后直接向车身右侧移动");
+        telemetry.addData("Right distance (in)", LEAVE_DISTANCE_IN);
+        telemetry.addData("Pinpoint", localization.getDriver().getDeviceStatus());
         telemetry.update();
     }
 
     @Override
     public void start() {
-        Pose selected = selectedStart == 1 ? Position.START_POSE_1 : Position.START_POSE_2;
-        if (selected == null) {
-            finish(State.FAILED, "所选 START_POSE 尚未填写");
-            return;
-        }
-        // 当前 Position 起点来自实测角度，例如 START_POSE_2 的 -92.48°。
-        // 只在本程序入口转为 Pedro 所需的 rad，不改动共享坐标。
-        startPose = selectedStartPose();
-        poseApplied = false;
-        double heading = startPose.getHeading();
-        double moveDirection = heading - Math.PI / 2.0;
-        double moveDistance = LEAVE_DISTANCE_IN;
-        leavePose = new Pose(startPose.getX() + moveDistance * Math.cos(moveDirection),
-                startPose.getY() + moveDistance * Math.sin(moveDirection), heading);
-        follower.setMaxPower(Range.clip(MAX_POWER, 0, 1));
         state = State.WAITING;
         status = "等待 Pinpoint 就绪";
         timer.reset();
@@ -92,89 +76,61 @@ public class ShabbyAuto extends OpMode {
 
     @Override
     public void loop() {
-        switch (state) {
-            case WAITING:
-                localization.update();
-                if (localization.isReady()) {
-                    follower.setStartingPose(startPose);
-                    // 同步 PP 的绝对坐标；避免重复 setStartingPose 时库内旧起点变换影响坐标。
-                    follower.setPose(startPose);
-                    poseApplied = true;
-                    localization.update();
-                    PathChain path = follower.pathBuilder()
-                            .addPath(new BezierLine(startPose, leavePose))
-                            .setConstantHeadingInterpolation(startPose.getHeading())
-                            .build();
-                    follower.followPath(path, false);
-                    timer.reset();
-                    state = State.MOVING;
-                    status = "向右离墙";
-                } else if (timer.seconds() >= READY_TIMEOUT_S) {
-                    finish(State.FAILED, "Pinpoint 等待超时，已停止");
-                }
-                break;
-            case MOVING:
-                if (timer.seconds() >= MOVE_TIMEOUT_S) {
-                    finish(State.FAILED, "移动超时，已停止");
-                    break;
-                }
-                follower.update();
-                if (!localization.isReady()) {
-                    finish(State.FAILED, "Pinpoint 未就绪，已停止");
-                } else if (!follower.isBusy()) {
-                    Pose actual = follower.getPose();
-                    double error = Math.hypot(actual.getX() - leavePose.getX(),
-                            actual.getY() - leavePose.getY());
-                    if (error <= 1.0) finish(State.DONE, "前进完成，已停止");
-                    else finish(State.FAILED, "路径结束但未到点，已停止");
-                }
-                break;
-            case DONE:
-                localization.update();
-                break;
-            case FAILED:
-                break;
+        Pose2D pose = localization.update();
+        if (state == State.WAITING) {
+            if (localization.isReady()) {
+                localization.getDriver().setPosition(new Pose2D(DistanceUnit.INCH,
+                        startPose.x(), startPose.y(), AngleUnit.RADIANS, startPose.heading()));
+                pose = localization.update();
+                poseApplied = true;
+                originX = pose.getX(DistanceUnit.INCH);
+                originY = pose.getY(DistanceUnit.INCH);
+                double heading = pose.getHeading(AngleUnit.RADIANS);
+                rightX = Math.sin(heading);
+                rightY = -Math.cos(heading);
+                movedRight = 0;
+                timer.reset();
+                state = State.MOVING;
+                status = "loop 直接右移";
+            } else if (timer.seconds() >= READY_TIMEOUT_S) {
+                finish(State.FAILED, "PP 未就绪，已停止");
+            }
         }
-        if (poseApplied && localization.isReady()) {
-            shoot.updateAiming(telemetry);
-            Pose2D pose = localization.getDriver().getPosition();
-            telemetry.addData("Pose (in, deg)", "%.2f, %.2f, %.1f",
-                    pose.getX(DistanceUnit.INCH), pose.getY(DistanceUnit.INCH),
-                    pose.getHeading(AngleUnit.DEGREES));
+        if (state == State.MOVING) {
+            movedRight = (pose.getX(DistanceUnit.INCH) - originX) * rightX
+                    + (pose.getY(DistanceUnit.INCH) - originY) * rightY;
+            if (!localization.isReady() || !Double.isFinite(movedRight)) {
+                finish(State.FAILED, "PP 读数异常，已停止");
+            } else if (movedRight >= LEAVE_DISTANCE_IN) {
+                finish(State.DONE, "右移完成");
+            } else if (timer.seconds() >= MOVE_TIMEOUT_S) {
+                finish(State.FAILED, "右移超时，已停止");
+            } else {
+                double power = Range.clip(MAX_POWER, 0, 1);
+                motors[0].setPower(power);
+                motors[1].setPower(-power);
+                motors[2].setPower(-power);
+                motors[3].setPower(power);
+            }
         }
+        if (poseApplied && localization.isReady()) shoot.updateAiming(telemetry);
         telemetry.addData("State", state);
         telemetry.addData("Status", status);
-        telemetry.addData("Start", selectedStart);
-        if (leavePose != null) {
-            telemetry.addData("Leave target (in)", "%.2f, %.2f", leavePose.getX(), leavePose.getY());
-        }
+        telemetry.addData("Right moved / target (in)", "%.2f / %.2f", movedRight, LEAVE_DISTANCE_IN);
+        telemetry.addData("Pinpoint", localization.getDriver().getDeviceStatus());
+        telemetry.addData("Pose (in, deg)", "%.2f, %.2f, %.1f", pose.getX(DistanceUnit.INCH),
+                pose.getY(DistanceUnit.INCH), pose.getHeading(AngleUnit.DEGREES));
         telemetry.update();
     }
 
+    private void stopDrive() {
+        for (DcMotor motor : motors) if (motor != null) motor.setPower(0);
+    }
+
     private void finish(State result, String message) {
+        stopDrive();
         state = result;
         status = message;
-        if (follower != null) follower.breakFollowing();
-    }
-
-    private Pose selectedStartPose() {
-        Pose selected = selectedStart == 1 ? Position.START_POSE_1 : Position.START_POSE_2;
-        return selected == null ? null : new Pose(selected.getX(), selected.getY(),
-                Math.toRadians(selected.getHeading()));
-    }
-
-    /** INIT 选择改变时才设置一次坐标；不会逐帧覆盖实际定位。 */
-    private void applySelectedStart() {
-        Pose selected = selectedStartPose();
-        if (selected == null || !localization.isReady()) return;
-        if (!poseApplied || startPose == null || selected.getX() != startPose.getX()
-                || selected.getY() != startPose.getY() || selected.getHeading() != startPose.getHeading()) {
-            startPose = selected;
-            follower.setStartingPose(startPose);
-            follower.setPose(startPose);
-            poseApplied = true;
-            localization.update();
-        }
     }
 
     @Override

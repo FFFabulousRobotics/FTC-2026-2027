@@ -1,7 +1,7 @@
 package org.firstinspires.ftc.teamcode;
 
-import com.pedropathing.geometry.Pose;
-import com.pedropathing.ftc.localization.constants.PinpointConstants;
+import com.pedropathing.math.Pose;
+import com.pedropathing.revhub.localizers.PinpointConfig;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
@@ -17,24 +17,24 @@ public class PinpointLocalization {
 
     /** 手动/测试入口：配置定位参数，保留 Pinpoint 当前的场地坐标和朝向。 */
     public void init(HardwareMap hardwareMap) {
-        PinpointConstants config = Constants.pinpointConstants;
-        pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, config.hardwareMapName);
-        pinpoint.setOffsets(config.forwardPodY, config.strafePodX, config.distanceUnit);
-        if (config.customEncoderResolution.isPresent()) {
-            pinpoint.setEncoderResolution(config.customEncoderResolution.getAsDouble(), config.distanceUnit);
+        PinpointConfig config = Constants.localizerConfig;
+        pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, config.name.get());
+        pinpoint.setOffsets(config.xPodOffset.get(), config.yPodOffset.get(), config.offsetUnits.get());
+        if (config.ticksPerUnit.get().isPresent()) {
+            pinpoint.setEncoderResolution(config.ticksPerUnit.get().getAsDouble(), config.encoderResolutionUnit.get());
         } else {
-            pinpoint.setEncoderResolution(config.encoderResolution);
+            pinpoint.setEncoderResolution(config.podType.get());
         }
-        pinpoint.setEncoderDirections(config.forwardEncoderDirection, config.strafeEncoderDirection);
-        if (config.yawScalar.isPresent()) pinpoint.setYawScalar(config.yawScalar.getAsDouble());
+        pinpoint.setEncoderDirections(config.xPodDirection.get(), config.yPodDirection.get());
+        Constants.applyPinpointYawScalar(hardwareMap);
         initialPosePending = false;
     }
 
     /** 自动入口：机器人静止时校准；init_loop 持续调用 update，等 isReady 后开始。 */
     public void initAuto(HardwareMap hardwareMap, Pose startPose) {
         init(hardwareMap);
-        initialPose = new Pose2D(DistanceUnit.INCH, startPose.getX(), startPose.getY(),
-                AngleUnit.RADIANS, startPose.getHeading());
+        initialPose = new Pose2D(DistanceUnit.INCH, startPose.x(), startPose.y(),
+                AngleUnit.RADIANS, startPose.heading());
         pinpoint.resetPosAndIMU();
         initialPosePending = true;
     }

@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode.Test;
 
-import com.pedropathing.geometry.Pose;
+import com.pedropathing.math.Pose;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
@@ -73,7 +73,7 @@ public class TurretTest extends OpMode {
             aim = turret.update(pose.getX(DistanceUnit.INCH), pose.getY(DistanceUnit.INCH),
                     pose.getHeading(AngleUnit.DEGREES),
                     pinpoint.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES),
-                    goal.getX(), goal.getY(), 0.0);
+                    goal.x(), goal.y(), 0.0);
         }
         showTelemetry();
     }
@@ -113,7 +113,7 @@ public class TurretTest extends OpMode {
         telemetry.addLine("A 目标1，B 目标2，X 自动选框；按住 Y 回中，松开恢复瞄准");
         telemetry.addData("Pinpoint", localization.isReady() ? "READY" : "校准中/未就绪");
         telemetry.addData("Target", "%s / SHOOT_POSE_%d (%.2f, %.2f)",
-                selectedTarget == 0 ? "AUTO" : "指定", targetIndex, goal.getX(), goal.getY());
+                selectedTarget == 0 ? "AUTO" : "指定", targetIndex, goal.x(), goal.y());
         telemetry.addData("Pose (in, deg)", "%.2f, %.2f, %.1f",
                 pose.getX(DistanceUnit.INCH), pose.getY(DistanceUnit.INCH),
                 pose.getHeading(AngleUnit.DEGREES));

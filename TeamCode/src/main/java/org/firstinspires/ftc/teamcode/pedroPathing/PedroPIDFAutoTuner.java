@@ -1,10 +1,10 @@
 package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import com.bylazar.configurables.annotations.Configurable;
-import com.pedropathing.control.PIDFCoefficients;
+import org.firstinspires.ftc.teamcode.pedroPathing.Constants.Gains;
 import com.pedropathing.follower.Follower;
-import com.pedropathing.follower.FollowerConstants;
-import com.pedropathing.geometry.Pose;
+import org.firstinspires.ftc.teamcode.pedroPathing.Constants.ControllerSettings;
+import com.pedropathing.math.Pose;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -45,7 +45,7 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
     private State state = State.IDLE;
     private Follower follower;
     private DcMotor[] motors;
-    private FollowerConstants testConstants;
+    private ControllerSettings testConstants;
     private PinpointLocalization localization = new PinpointLocalization();
     private RelayPIDFMeasurement relay;
     private double[] candidate;
@@ -62,21 +62,14 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
     protected double now() { return System.nanoTime() / 1e9; }
 
     @Override public void init() {
-        testConstants = new FollowerConstants()
-                .headingPIDFCoefficients(copy(Constants.followerConstants.coefficientsHeadingPIDF))
-                .translationalPIDFCoefficients(copy(Constants.followerConstants.coefficientsTranslationalPIDF))
-                .translationalIntegral(0);
-        testConstants.usePredictiveBraking = false;
+        testConstants = Constants.controllerSettings.copy();
         follower = Constants.createFollower(hardwareMap, testConstants);
         motors = new DcMotor[]{
-                hardwareMap.get(DcMotor.class, Constants.mecanumConstants.leftFrontMotorName),
-                hardwareMap.get(DcMotor.class, Constants.mecanumConstants.leftRearMotorName),
-                hardwareMap.get(DcMotor.class, Constants.mecanumConstants.rightFrontMotorName),
-                hardwareMap.get(DcMotor.class, Constants.mecanumConstants.rightRearMotorName)};
-        follower.breakFollowing();
-        follower.deactivateAllPIDFs();
-        follower.activateHeading();
-        if (!isHeading()) follower.activateTranslational();
+                hardwareMap.get(DcMotor.class, Constants.drivetrainConfig.frontLeftName.get()),
+                hardwareMap.get(DcMotor.class, Constants.drivetrainConfig.backLeftName.get()),
+                hardwareMap.get(DcMotor.class, Constants.drivetrainConfig.frontRightName.get()),
+                hardwareMap.get(DcMotor.class, Constants.drivetrainConfig.backRightName.get())};
+        follower.stop();
         localization.initAuto(hardwareMap, new Pose(0, 0, 0));
         showTelemetry();
     }
@@ -88,7 +81,7 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
     }
 
     @Override public void start() {
-        if (localization.isReady()) follower.setStartingPose(new Pose(0, 0, 0));
+        if (localization.isReady()) follower.setPose(new Pose(0, 0, 0));
     }
 
     @Override public void loop() {
@@ -102,7 +95,7 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
         if (!running()) {
             if (!localization.isReady()) localization.update();
             else {
-                follower.updatePose();
+                follower.localizer.update();
                 if (a) begin(false, time);
                 else if (x && candidate != null) begin(true, time);
             }
@@ -140,8 +133,8 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
         legTime = LEG_TIME_S; tailTime = TAIL_TIME_S;
         tolerance = isHeading() ? Math.toRadians(HEADING_TOLERANCE_DEG) : POSITION_TOLERANCE_IN;
         stopSpeed = isHeading() ? Math.toRadians(STOP_SPEED_DEG_S) : STOP_SPEED_IN_S;
-        origin = copy(follower.getPose());
-        follower.setMaxPower(MAX_POWER);
+        origin = copy(follower.pose());
+        testConstants.maxPower = Math.max(0, Math.min(1, MAX_POWER));
         verified = 0;
         if (verifyOnly) {
             startVerification(time);
@@ -156,7 +149,7 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
         resetMotion(time);
         state = State.SIGN_OUT;
         status = "先短距离确认测试轴方向，再做小幅往复辨识";
-        follower.startTeleopDrive(true);
+        follower.manual(0, 0, 0);
         raw(probePower);
     }
 
@@ -178,7 +171,7 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
             if (speed() <= stopSpeed) {
                 if (stillSince < 0) stillSince = time;
                 if (time - stillSince >= 0.3) {
-                    origin = copy(follower.getPose());
+                    origin = copy(follower.pose());
                     state = State.RELAY; phaseStart = time;
                     resetMotion(time);
                     raw(relay.update(time, 0) * axisSign);
@@ -188,7 +181,7 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
         } else if (state == State.RELAY) {
             raw(relay.update(time, -displacement()) * axisSign);
             if (relay.ready()) {
-                follower.breakFollowing();
+                follower.stop();
                 candidate = relay.gains(sharedCoefficients().F);
                 saveResult(false);
                 status = "P、D 已测得，I=0、F 保留当前值；开始闭环复测";
@@ -200,21 +193,21 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
     }
 
     private void raw(double output) {
-        if (isHeading()) follower.setTeleOpDrive(0, 0, output, true);
-        else follower.setTeleOpDrive(0, output, 0, true);
+        if (isHeading()) follower.manual(0, 0, output);
+        else follower.manual(0, output, 0);
     }
 
     private double displacement() {
-        Pose p = follower.getPose();
-        if (isHeading()) return wrap(p.getHeading() - origin.getHeading());
-        return -(p.getX() - origin.getX()) * Math.sin(origin.getHeading())
-                + (p.getY() - origin.getY()) * Math.cos(origin.getHeading());
+        Pose p = follower.pose();
+        if (isHeading()) return wrap(p.heading() - origin.heading());
+        return -(p.x() - origin.x()) * Math.sin(origin.heading())
+                + (p.y() - origin.y()) * Math.cos(origin.heading());
     }
 
     private void startVerification(double time) {
         // 不依赖旧 PID 强行回原点；从当前位置建立复测中心。
-        origin = copy(follower.getPose());
-        PIDFCoefficients coefficients = isHeading() ? testConstants.coefficientsHeadingPIDF
+        origin = copy(follower.pose());
+        Gains coefficients = isHeading() ? testConstants.coefficientsHeadingPIDF
                 : testConstants.coefficientsTranslationalPIDF;
         coefficients.setCoefficients(candidate[0], candidate[1], candidate[2], candidate[3]);
         leg = 0;
@@ -224,17 +217,17 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
     }
 
     private void beginLeg(double time) {
-        double dx = 0, dy = 0, heading = origin.getHeading();
+        double dx = 0, dy = 0, heading = origin.heading();
         if (isHeading()) heading += (leg == 0 ? step : leg == 2 ? -step : 0);
         else if (leg < 4) {
             int direction = verified == 0 ? leg : 3 - leg;
             dx = direction == 0 ? step : direction == 2 ? -step : 0;
             dy = direction == 1 ? step : direction == 3 ? -step : 0;
         }
-        double c = Math.cos(origin.getHeading()), s = Math.sin(origin.getHeading());
-        target = new Pose(origin.getX() + dx * c - dy * s,
-                origin.getY() + dx * s + dy * c, wrap(heading));
-        follower.holdPoint(target, false);
+        double c = Math.cos(origin.heading()), s = Math.sin(origin.heading());
+        target = new Pose(origin.x() + dx * c - dy * s,
+                origin.y() + dx * s + dy * c, wrap(heading));
+        follower.hold(target, false);
         phaseStart = lastUpdate = time;
         tail.clear(); tailErrorSq = tailSpeedSq = tailDuration = 0;
         resetMotion(time);
@@ -263,7 +256,7 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
             beginLeg(time);
             return;
         }
-        follower.breakFollowing();
+        follower.stop();
         if (worstTailError > tolerance || worstTailSpeed > stopSpeed) {
             state = State.MEASURED;
             status = String.format(Locale.US, "参数已测得，复测未达标：RMS %.3f/%.3f，速度 %.3f/%.3f；X 可重测",
@@ -278,9 +271,9 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
     }
 
     private boolean checkMotion(double time) {
-        Pose p = follower.getPose();
-        double drift = Math.hypot(p.getX() - origin.getX(), p.getY() - origin.getY());
-        double turn = Math.abs(wrap(p.getHeading() - origin.getHeading()));
+        Pose p = follower.pose();
+        double drift = Math.hypot(p.x() - origin.x(), p.y() - origin.y());
+        double turn = Math.abs(wrap(p.heading() - origin.heading()));
         double positionLimit = state == State.TRIAL ? step + 8 : 8;
         if (localization.getDriver().getDeviceStatus() != GoBildaPinpointDriver.DeviceStatus.READY
                 || !Double.isFinite(drift) || !Double.isFinite(turn) || !Double.isFinite(speed())
@@ -289,8 +282,8 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
             halt(State.FAILED, "定位异常或位移/转角越界，已停机；已测参数仍保留");
             return false;
         }
-        double changed = isHeading() ? Math.abs(wrap(p.getHeading() - motionHeading))
-                : Math.hypot(p.getX() - motionX, p.getY() - motionY);
+        double changed = isHeading() ? Math.abs(wrap(p.heading() - motionHeading))
+                : Math.hypot(p.x() - motionX, p.y() - motionY);
         if (changed > (isHeading() ? Math.toRadians(0.15) : 0.03)) resetMotion(time);
         double power = 0;
         for (DcMotor motor : motors) power = Math.max(power, Math.abs(motor.getPower()));
@@ -303,33 +296,27 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
     }
 
     private void resetMotion(double time) {
-        Pose p = follower.getPose();
-        motionX = p.getX(); motionY = p.getY(); motionHeading = p.getHeading(); lastMotionTime = time;
+        Pose p = follower.pose();
+        motionX = p.x(); motionY = p.y(); motionHeading = p.heading(); lastMotionTime = time;
     }
 
     private double error() {
-        Pose p = follower.getPose();
-        return isHeading() ? Math.abs(wrap(target.getHeading() - p.getHeading()))
-                : Math.hypot(target.getX() - p.getX(), target.getY() - p.getY());
+        Pose p = follower.pose();
+        return isHeading() ? Math.abs(wrap(target.heading() - p.heading()))
+                : Math.hypot(target.x() - p.x(), target.y() - p.y());
     }
 
     private double speed() {
-        return isHeading() ? Math.abs(follower.getAngularVelocity()) : follower.getVelocity().getMagnitude();
+        return isHeading() ? Math.abs(follower.velocity().omega) : follower.velocity().toVector2D().magnitude();
     }
 
-    private PIDFCoefficients sharedCoefficients() {
-        return isHeading() ? Constants.followerConstants.coefficientsHeadingPIDF
-                : Constants.followerConstants.coefficientsTranslationalPIDF;
+    private Gains sharedCoefficients() {
+        return isHeading() ? Constants.controllerSettings.coefficientsHeadingPIDF
+                : Constants.controllerSettings.coefficientsTranslationalPIDF;
     }
 
     private void publishResult() {
         sharedCoefficients().setCoefficients(candidate[0], candidate[1], candidate[2], candidate[3]);
-        if (isHeading()) Constants.followerConstants.useSecondaryHeadingPIDF = false;
-        else {
-            Constants.followerConstants.useSecondaryTranslationalPIDF = false;
-            Constants.followerConstants.usePredictiveBraking = false;
-            Constants.followerConstants.integralTranslational.setCoefficients(0, 0, 0, 0);
-        }
         status = "两轮复测通过，已应用到当前进程；永久保存仍需写回 Constants.java";
         saveResult(true);
     }
@@ -337,9 +324,6 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
     private void saveResult(boolean passed) {
         String result = "// " + (passed ? "VERIFIED: two closed-loop passes" : "MEASURED ONLY: not accepted/applied")
                 + "\n// Heading errors: radians; translation errors: inches.\n" + coefficientLine() + "\n"
-                + (isHeading() ? ".useSecondaryHeadingPIDF(false)\n"
-                : ".useSecondaryTranslationalPIDF(false)\n.translationalIntegral(0.0)\n"
-                + "// Keep followerConstants.usePredictiveBraking = false for PIDF control.\n")
                 + String.format(Locale.US, "// Ku=%.6f Tu=%.6f amplitude=%.6f\n",
                 relay.ultimateGain, relay.period, relay.amplitude)
                 + (state == State.RELAY ? "// Closed-loop verification has not run yet.\n"
@@ -353,8 +337,8 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
     }
 
     private String coefficientLine() {
-        return String.format(Locale.US, ".%sPIDFCoefficients(new PIDFCoefficients(%.8f, %.8f, %.8f, %.8f))",
-                isHeading() ? "heading" : "translational", candidate[0], candidate[1], candidate[2], candidate[3]);
+        return String.format(Locale.US, "Constants.controllerSettings.coefficients%sPIDF.setCoefficients(%.8f, %.8f, %.8f, %.8f);",
+                isHeading() ? "Heading" : "Translational", candidate[0], candidate[1], candidate[2], candidate[3]);
     }
 
     private boolean running() {
@@ -362,8 +346,8 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
                 || state == State.RELAY || state == State.TRIAL;
     }
 
-    private void halt(State next, String message) { follower.breakFollowing(); state = next; status = message; }
-    @Override public void stop() { if (follower != null) follower.breakFollowing(); state = State.STOPPED; }
+    private void halt(State next, String message) { follower.stop(); state = next; status = message; }
+    @Override public void stop() { if (follower != null) follower.stop(); state = State.STOPPED; }
 
     private void showTelemetry() {
         telemetry.addData("模式", isHeading() ? "航向：继电辨识 + 复测" : "平移：继电辨识 + 复测");
@@ -403,6 +387,6 @@ public abstract class PedroPIDFAutoTuner extends OpMode {
     private double displayError(double value) { return isHeading() ? Math.toDegrees(value) : value; }
     private static boolean positive(double value) { return Double.isFinite(value) && value > 0; }
     private static double wrap(double angle) { return Math.atan2(Math.sin(angle), Math.cos(angle)); }
-    private static Pose copy(Pose p) { return new Pose(p.getX(), p.getY(), p.getHeading()); }
-    private static PIDFCoefficients copy(PIDFCoefficients c) { return new PIDFCoefficients(c.P, c.I, c.D, c.F); }
+    private static Pose copy(Pose p) { return new Pose(p.x(), p.y(), p.heading()); }
+    private static Gains copy(Gains c) { return new Gains(c.P, c.I, c.D, c.F); }
 }

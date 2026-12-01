@@ -79,7 +79,7 @@ PP 按标签面朝上、平装安装。X 口接追踪前后运动的轮，Y 口�
 
 ## 本地 Localization 是什么
 
-`PinpointLocalization.java` 是项目自己的薄封装：读取 Pedro 的 `Constants.pinpointConstants`，
+`PinpointLocalization.java` 是项目自己的薄封装：读取 Pedro 的 `Constants.localizerConfig`，
 再调用官方驱动的 `setOffsets`、`setEncoderResolution`、`setEncoderDirections`、可选 `setYawScalar`。
 它也管理自动开始时的 IMU 静止校准、READY 等待和起点写入。
 定位融合算法在 PP 设备上执行，并不是这个封装自己计算的。
@@ -87,3 +87,6 @@ PP 按标签面朝上、平装安装。X 口接追踪前后运动的轮，Y 口�
 当前正式 Constants 中的 `forwardPodY=0.070778 in`、`strafePodX=-1.264770 in`，
 以及 FORWARD/REVERSED 编码器方向，是本机此前填写的安装/实测值，不是官方统一默认值。
 `goBILDA_4_BAR_POD` 是官方轮型预设；未设置 yawScalar 不等于强制为 1.0，而是不覆盖设备当前值。
+
+
+Pedro 3.0.2：以上旧几何量 forwardPodY / strafePodX 分别填写到 `c.xPodOffset.set(...)` / `c.yPodOffset.set(...)`，单位保持 inch。方向对应 xPodDirection / yPodDirection；Pinpoint Test 导出已改为新配置语法。yaw scalar 若手动测得，填写 `Constants.PINPOINT_YAW_SCALAR`，默认 NaN 保留设备值。

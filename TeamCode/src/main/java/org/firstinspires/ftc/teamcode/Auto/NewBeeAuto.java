@@ -2,9 +2,9 @@ package org.firstinspires.ftc.teamcode.Auto;
 
 import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.follower.Follower;
-import com.pedropathing.geometry.BezierLine;
-import com.pedropathing.geometry.Pose;
-import com.pedropathing.paths.PathChain;
+import com.pedropathing.api.Paths;
+import com.pedropathing.math.Pose;
+import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
@@ -64,7 +64,6 @@ public class NewBeeAuto extends OpMode {
         switch (state) {
             case START:
                 if (localization.isReady()) {
-                    follower.setStartingPose(startPose);
                     follower.setPose(startPose);
                     localization.update();
                     intake.stop();
@@ -87,13 +86,11 @@ public class NewBeeAuto extends OpMode {
                 if (timer.seconds() >= (Shoot.distance() > 115 ? 0.6 : 0.55)) {
                     intake.stop();
                     shoot.stop();
-                    Pose current = follower.getPose();
+                    Pose current = follower.pose();
                     Pose park = fromPosition(Position.PARK);
-                    PathChain path = follower.pathBuilder()
-                            .addPath(new BezierLine(current, park))
-                            .setLinearHeadingInterpolation(current.getHeading(), park.getHeading())
-                            .build();
-                    follower.followPath(path, false);
+                    Path path = Paths.line(current, park).linear(current, park);
+                    follower.holdEnd.set(false);
+                    follower.follow(path);
                     timer.reset();
                     state = PathState.PARK;
                 } else if (timer.seconds() >= 0.2) intake.feed();
@@ -118,14 +115,14 @@ public class NewBeeAuto extends OpMode {
         telemetry.update();
     }
 
-    /** 当前 Position 中保存的是实测角度，Pedro 路径使用弧度。 */
+    /** Position 已由 PoseFactory.degrees() 转换，直接使用，避免二次转弧度。 */
     private static Pose fromPosition(Pose pose) {
-        return new Pose(pose.getX(), pose.getY(), Math.toRadians(pose.getHeading()));
+        return pose;
     }
 
     @Override
     public void stop() {
-        if (follower != null) follower.breakFollowing();
+        if (follower != null) follower.stop();
         intake.stop();
         shoot.stop();
         if (localization.isReady()) shoot.saveAimingForTeleOp();

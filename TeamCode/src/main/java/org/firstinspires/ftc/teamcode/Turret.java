@@ -1,7 +1,7 @@
 package org.firstinspires.ftc.teamcode;
 
 import com.bylazar.configurables.annotations.Configurable;
-import com.pedropathing.geometry.Pose;
+import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
@@ -124,7 +124,7 @@ public class Turret {
         double headingDeg = Shoot.pp.getHeading(AngleUnit.DEGREES);
         double x = turretX(Shoot.pp.getPosX(DistanceUnit.INCH), headingDeg);
         double y = turretY(Shoot.pp.getPosY(DistanceUnit.INCH), headingDeg);
-        double absoluteYaw = Math.toDegrees(Math.atan2(goal.getY() - y, goal.getX() - x));
+        double absoluteYaw = Math.toDegrees(Math.atan2(goal.y() - y, goal.x() - x));
         return Math.toRadians(normalizeDeg(absoluteYaw - headingDeg));
     }
 
@@ -136,7 +136,7 @@ public class Turret {
                 Shoot.pp.getPosY(DistanceUnit.INCH),
                 Shoot.pp.getHeading(AngleUnit.DEGREES),
                 Shoot.pp.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES),
-                goal.getX(), goal.getY(), 0.0);
+                goal.x(), goal.y(), 0.0);
     }
 
     /**

@@ -1,9 +1,9 @@
 package org.firstinspires.ftc.teamcode.Auto;
 
 import com.pedropathing.follower.Follower;
-import com.pedropathing.geometry.BezierLine;
-import com.pedropathing.geometry.Pose;
-import com.pedropathing.paths.PathChain;
+import com.pedropathing.api.Paths;
+import com.pedropathing.math.Pose;
+import com.pedropathing.paths.Path;
 
 
 
@@ -30,11 +30,8 @@ public class GoToPosition {
     }
 
     private static void moveTo(Follower follower, Pose destination) {
-        Pose start = follower.getPose();
-        PathChain path = follower.pathBuilder()
-                .addPath(new BezierLine(start, destination))
-                .setLinearHeadingInterpolation(start.getHeading(), destination.getHeading())
-                .build();
-        follower.followPath(path);
+        Pose start = follower.pose();
+        Path path = Paths.line(start, destination).linear(start, destination);
+        follower.follow(path);
     }
 }

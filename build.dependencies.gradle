@@ -1,6 +1,7 @@
 repositories {
         maven { url = 'https://maven.aliyun.com/repository/google' }
         maven { url = 'https://maven.aliyun.com/repository/central' }
+    maven { url = 'https://repo.dairy.foundation/releases/' }
     mavenCentral()
     google() // Needed for androidx
     maven { url = "https://mymaven.bylazar.com/releases" } // Panels (Pedro tuning dashboard)
@@ -17,7 +18,8 @@ dependencies {
     implementation 'org.firstinspires.ftc:Vision:11.1.0'
     implementation 'androidx.appcompat:appcompat:1.7.1'
 
-    implementation 'com.pedropathing:ftc:2.1.2'
-    implementation 'com.pedropathing:telemetry:1.0.0'
+    implementation 'com.pedropathing:revhub:3.0.2'
+    implementation 'com.pedropathing:tuning:1.0.3'
+    implementation 'com.pedropathing.ivy:pedro:1.1.1'
     implementation 'com.bylazar:fullpanels:1.0.12'
 }
