@@ -113,7 +113,13 @@ public class Turret {
         leftturret.setDirection(Servo.Direction.FORWARD);
         rightturret.setDirection(Servo.Direction.FORWARD);
         lastWrittenServo1Position = lastWrittenServo2Position = Double.NaN;
-        if (preserveAim && isAngleSafe(filteredTargetAngle)) {
+        // 新 OpMode 会新建 Turret 对象，从 SDK 最近的双舵机命令还原角度，避免默认 0° 回中。
+        double previousBase = (leftturret.getPosition() + rightturret.getPosition()) * 0.5;
+        double previousAngle = (previousBase - 0.5 - TURRET_SERVO_OFFSET)
+                * TURRET_SERVO_RANGE_DEG / (TURRET_ANGLE_SIGN * TURRET_GEAR_RATIO);
+        if (preserveAim && isAngleSafe(previousAngle)) {
+            filteredTargetAngle = previousAngle;
+            omegaFilterInitialized = false;
             lastUpdateNanos = System.nanoTime();
             commandTurretAngle(filteredTargetAngle);
         } else {

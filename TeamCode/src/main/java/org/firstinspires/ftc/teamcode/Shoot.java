@@ -103,7 +103,9 @@ public class Shoot {
     }
 
     public void stop() {
-        flywheel.setPower(0.0);
-        flywheel.setMotorDisable();
+        if (flywheel != null) {
+            flywheel.setPower(0.0);
+            flywheel.setMotorDisable();
+        }
     }
 }

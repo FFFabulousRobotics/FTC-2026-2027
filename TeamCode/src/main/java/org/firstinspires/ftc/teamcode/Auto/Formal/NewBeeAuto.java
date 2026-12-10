@@ -5,126 +5,167 @@ import com.pedropathing.follower.Follower;
 import com.pedropathing.geometry.BezierLine;
 import com.pedropathing.geometry.Pose;
 import com.pedropathing.paths.Path;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.PwmControl;
+import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.ServoImplEx;
 import com.qualcomm.robotcore.util.ElapsedTime;
-
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 import org.firstinspires.ftc.teamcode.Auto.Position;
 import org.firstinspires.ftc.teamcode.Intake;
-import org.firstinspires.ftc.teamcode.Shoot;
+import org.firstinspires.ftc.teamcode.Pinpoint;
+import org.firstinspires.ftc.teamcode.Turret;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 
 @Configurable
-@Autonomous
+@Autonomous(name = "NewBeeAuto", group = "Auto")
 public class NewBeeAuto extends OpMode {
-    public enum PathState {
-        START, WAIT_FIRST_SHOT, SHOOT_X, SHOOT, PARK, END
-    }
-
+    public enum PathState { START, WAIT_FIRST_SHOT, SHOOT_X, SHOOT, PARK, END }
     public static double FIRST_SHOT_WAIT_TIME = 3.0;
     public static double SHOT_VELOCITY = 1500.0;
     public static double PARK_TIMEOUT_S = 10.0;
-    private final Shoot shoot = new Shoot();
+    private static final double GATE_CLOSED = 0.0, GATE_OPEN = 0.3;
     private final Intake intake = new Intake();
-    private final PinpointLocalization localization = new PinpointLocalization();
+    private final Pinpoint localization = new Pinpoint();
+    private final Turret turret = new Turret();
     private final ElapsedTime timer = new ElapsedTime();
     private Follower follower;
+    private DcMotorEx flywheel;
+    private ServoImplEx gate;
     private PathState state = PathState.START;
     private Pose startPose, goal;
+    private boolean poseApplied, intakeInitialized;
 
-    @Override
-    public void init() {
-        shoot.init(hardwareMap, false, false);
-        shoot.useFixedShotVelocity(SHOT_VELOCITY);
+    @Override public void init() {
+        gate = hardwareMap.get(ServoImplEx.class, "gate");
+        gate.setPwmRange(new PwmControl.PwmRange(500, 2500));
+        gate.setDirection(Servo.Direction.FORWARD);
+        gate.setPosition(GATE_CLOSED);
+        gate.setPwmEnable();
+        flywheel = hardwareMap.get(DcMotorEx.class, "flywheel");
+        flywheel.setMotorEnable();
+        flywheel.setDirection(DcMotorSimple.Direction.FORWARD);
+        flywheel.setPower(0);
+        flywheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         intake.init(hardwareMap);
+        intakeInitialized = true;
+        localization.init(hardwareMap);
         follower = Constants.createFollower(hardwareMap);
-        startPose = fromPosition(Position.START_POSE_1);
+        startPose = Position.START_POSE_1;
         goal = Position.SHOOT_POSE_1;
-        localization.initAuto(hardwareMap, startPose);
+        Pinpoint.pp.resetPosAndIMU();
+        poseApplied = false;
+        turret.init(hardwareMap, true);
+        // 背板不绑定、不写位置；此自动使用固定转速，不依赖距离拟合。
     }
 
-    @Override
-    public void init_loop() {
+    private void updateLocalization() {
         localization.update();
-        if (localization.isReady()) shoot.updateAiming(telemetry, goal);
+        if (!poseApplied && Pinpoint.pp.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY) {
+            follower.setStartingPose(startPose);
+            localization.update();
+            poseApplied = true;
+        }
+    }
+
+    private boolean isReady() {
+        return poseApplied && Pinpoint.pp.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
+    }
+
+    private void updateAiming() {
+        if (isReady()) turret.update(
+                Pinpoint.pp.getPosX(DistanceUnit.INCH), Pinpoint.pp.getPosY(DistanceUnit.INCH),
+                Pinpoint.pp.getHeading(AngleUnit.DEGREES),
+                Pinpoint.pp.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES),
+                goal.getX(), goal.getY(), 0);
+    }
+
+    @Override public void init_loop() {
+        updateLocalization();
+        updateAiming();
         telemetry.addLine("固定 START_POSE_1；等待 3s → 固定 1500 发射 → PARK；背板不初始化");
-        telemetry.addData("Pinpoint ready", localization.isReady());
+        telemetry.addData("Pinpoint ready", isReady());
         telemetry.update();
     }
 
-    @Override
-    public void start() {
-        state = PathState.START;
-    }
+    @Override public void start() { state = PathState.START; }
 
-    @Override
-    public void loop() {
-        if (state == PathState.START || state == PathState.END) localization.update();
-        else follower.update();
+    @Override public void loop() {
+        if (state == PathState.PARK) follower.update();
+        else updateLocalization();
+        if (!isReady()) {
+            if (state != PathState.START && state != PathState.END) {
+                stop();
+                telemetry.addLine("PP 未就绪，自动已停止，请重新 INIT");
+            } else telemetry.addLine("等待 Pinpoint READY");
+            telemetry.update();
+            return;
+        }
         switch (state) {
             case START:
-                if (localization.isReady()) {
-                    follower.setPose(startPose);
-                    localization.update();
-                    intake.stop();
-                    shoot.gateClose();
-                    timer.reset();
-                    state = PathState.WAIT_FIRST_SHOT;
-                }
+                intake.stop();
+                gate.setPosition(GATE_CLOSED);
+                timer.reset();
+                state = PathState.WAIT_FIRST_SHOT;
                 break;
             case WAIT_FIRST_SHOT:
-                // 等待期间继续运行下方的瞄准和飞轮调速，不开门、不送球。
                 if (timer.seconds() >= FIRST_SHOT_WAIT_TIME) state = PathState.SHOOT_X;
                 break;
             case SHOOT_X:
                 intake.stop();
-                shoot.gateOpen();
+                gate.setPosition(GATE_OPEN);
                 timer.reset();
                 state = PathState.SHOOT;
                 break;
             case SHOOT:
-                if (timer.seconds() >= (Shoot.distance() > 115 ? 0.6 : 0.55)) {
+                double distance = Math.hypot(goal.getX() - Pinpoint.pp.getPosX(DistanceUnit.INCH),
+                        goal.getY() - Pinpoint.pp.getPosY(DistanceUnit.INCH));
+                if (timer.seconds() >= (distance > 115 ? 0.6 : 0.55)) {
                     intake.stop();
-                    shoot.stop();
+                    gate.setPosition(GATE_CLOSED);
+                    flywheel.setVelocity(0);
+                    flywheel.setPower(0);
+                    // 发射期间 PP 持续刷新；先同步 follower，再从当前位姿建立 PARK 路径。
+                    follower.update();
                     Pose current = follower.getPose();
-                    Pose park = fromPosition(Position.PARK);
-                    Path path = new Path(new BezierLine(current, park));
-                    path.setLinearHeadingInterpolation(current.getHeading(), park.getHeading());
+                    Path path = new Path(new BezierLine(current, Position.PARK));
+                    path.setLinearHeadingInterpolation(current.getHeading(), Position.PARK.getHeading());
                     follower.followPath(path, false);
                     timer.reset();
                     state = PathState.PARK;
                 } else if (timer.seconds() >= 0.2) intake.feed();
                 break;
             case PARK:
-                if (!follower.isBusy() || timer.seconds() >= PARK_TIMEOUT_S) {
-                    state = PathState.END;
-                    stop();
-                }
+                if (!follower.isBusy() || timer.seconds() >= PARK_TIMEOUT_S) stop();
                 break;
             case END:
                 break;
         }
-        telemetry.addData("State", state);
         if (state == PathState.WAIT_FIRST_SHOT || state == PathState.SHOOT_X || state == PathState.SHOOT) {
-            shoot.useFixedShotVelocity(SHOT_VELOCITY);
-            shoot.update(telemetry, goal);
-        } else if (localization.isReady()) {
-            // 发射结束后仅继续对准，不重启飞轮，不下发背板位置。
-            shoot.updateAiming(telemetry, goal);
+            flywheel.setVelocity(Math.max(0, Math.min(1900, SHOT_VELOCITY)));
         }
+        updateAiming();
+        telemetry.addData("State", state);
+        telemetry.addData("Flywheel measured (ticks/s)", flywheel.getVelocity());
         telemetry.update();
     }
 
-    /** Position 已由 PoseFactory.degrees() 转换，直接使用，避免二次转弧度。 */
-    private static Pose fromPosition(Pose pose) {
-        return pose;
-    }
-
-    @Override
-    public void stop() {
+    @Override public void stop() {
+        state = PathState.END;
         if (follower != null) follower.breakFollowing();
-        intake.stop();
-        shoot.stop();
-        if (localization.isReady()) shoot.saveAimingForTeleOp();
+        if (intakeInitialized) intake.stop();
+        if (flywheel != null) {
+            flywheel.setVelocity(0);
+            flywheel.setPower(0);
+        }
+        if (gate != null) gate.setPosition(GATE_CLOSED);
     }
 }

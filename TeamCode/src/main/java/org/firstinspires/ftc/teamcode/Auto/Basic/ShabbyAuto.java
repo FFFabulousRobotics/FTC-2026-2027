@@ -13,7 +13,9 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.teamcode.Auto.Position;
-import org.firstinspires.ftc.teamcode.Shoot;
+import org.firstinspires.ftc.teamcode.Pinpoint;
+import org.firstinspires.ftc.teamcode.Turret;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 
 /** 固定起点 1；loop 直接控制底盘向车身右侧移动，不使用 Pedro 路径。 */
 @Configurable
@@ -26,8 +28,8 @@ public class ShabbyAuto extends OpMode {
 
     private enum State { WAITING, MOVING, DONE, FAILED }
     private final DcMotor[] motors = new DcMotor[4]; // lf、rf、lb、rb
-    private final PinpointLocalization localization = new PinpointLocalization();
-    private final Shoot shoot = new Shoot();
+    private final Pinpoint localization = new Pinpoint();
+    private final Turret turret = new Turret();
     private final ElapsedTime timer = new ElapsedTime();
     private Pose startPose;
     private State state = State.WAITING;
@@ -48,22 +50,20 @@ public class ShabbyAuto extends OpMode {
         }
         Pose configured = Position.START_POSE_1;
         startPose = configured;
-        localization.initAuto(hardwareMap, startPose);
-        shoot.initAiming(hardwareMap, false);
-        shoot.useGeometricAiming();
+        localization.init(hardwareMap);
+        Pinpoint.pp.resetPosAndIMU();
+        poseApplied = false;
+        turret.init(hardwareMap, true);
     }
 
     @Override
     public void init_loop() {
         stopDrive();
-        localization.update();
-        if (localization.isReady()) {
-            poseApplied = true;
-            shoot.updateAiming(telemetry);
-        }
+        updatePose();
+        if (isReady()) turret.update();
         telemetry.addLine("无需 A/B；START 后直接向车身右侧移动");
         telemetry.addData("Right distance (in)", LEAVE_DISTANCE_IN);
-        telemetry.addData("Pinpoint", localization.getDriver().getDeviceStatus());
+        telemetry.addData("Pinpoint", Pinpoint.pp.getDeviceStatus());
         telemetry.update();
     }
 
@@ -76,13 +76,9 @@ public class ShabbyAuto extends OpMode {
 
     @Override
     public void loop() {
-        Pose2D pose = localization.update();
+        Pose2D pose = updatePose();
         if (state == State.WAITING) {
-            if (localization.isReady()) {
-                localization.getDriver().setPosition(new Pose2D(DistanceUnit.INCH,
-                        startPose.getX(), startPose.getY(), AngleUnit.RADIANS, startPose.getHeading()));
-                pose = localization.update();
-                poseApplied = true;
+            if (isReady()) {
                 originX = pose.getX(DistanceUnit.INCH);
                 originY = pose.getY(DistanceUnit.INCH);
                 double heading = pose.getHeading(AngleUnit.RADIANS);
@@ -99,7 +95,7 @@ public class ShabbyAuto extends OpMode {
         if (state == State.MOVING) {
             movedRight = (pose.getX(DistanceUnit.INCH) - originX) * rightX
                     + (pose.getY(DistanceUnit.INCH) - originY) * rightY;
-            if (!localization.isReady() || !Double.isFinite(movedRight)) {
+            if (!isReady() || !Double.isFinite(movedRight)) {
                 finish(State.FAILED, "PP 读数异常，已停止");
             } else if (movedRight >= LEAVE_DISTANCE_IN) {
                 finish(State.DONE, "右移完成");
@@ -113,14 +109,29 @@ public class ShabbyAuto extends OpMode {
                 motors[3].setPower(power);
             }
         }
-        if (poseApplied && localization.isReady()) shoot.updateAiming(telemetry);
+        if (isReady()) turret.update();
         telemetry.addData("State", state);
         telemetry.addData("Status", status);
         telemetry.addData("Right moved / target (in)", "%.2f / %.2f", movedRight, LEAVE_DISTANCE_IN);
-        telemetry.addData("Pinpoint", localization.getDriver().getDeviceStatus());
+        telemetry.addData("Pinpoint", Pinpoint.pp.getDeviceStatus());
         telemetry.addData("Pose (in, deg)", "%.2f, %.2f, %.1f", pose.getX(DistanceUnit.INCH),
                 pose.getY(DistanceUnit.INCH), pose.getHeading(AngleUnit.DEGREES));
         telemetry.update();
+    }
+
+    private Pose2D updatePose() {
+        localization.update();
+        if (!poseApplied && Pinpoint.pp.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY) {
+            Pinpoint.pp.setPosition(new Pose2D(DistanceUnit.INCH, startPose.getX(), startPose.getY(),
+                    AngleUnit.RADIANS, startPose.getHeading()));
+            localization.update();
+            poseApplied = true;
+        }
+        return Pinpoint.pp.getPosition();
+    }
+
+    private boolean isReady() {
+        return poseApplied && Pinpoint.pp.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
     }
 
     private void stopDrive() {
@@ -136,6 +147,5 @@ public class ShabbyAuto extends OpMode {
     @Override
     public void stop() {
         finish(State.DONE, "已停止");
-        if (poseApplied) shoot.saveAimingForTeleOp();
     }
 }
