@@ -19,6 +19,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 import org.firstinspires.ftc.teamcode.Auto.Position;
+import org.firstinspires.ftc.teamcode.Board;
 import org.firstinspires.ftc.teamcode.Intake;
 import org.firstinspires.ftc.teamcode.Pinpoint;
 import org.firstinspires.ftc.teamcode.Turret;
@@ -35,6 +36,7 @@ public class NewBeeAuto extends OpMode {
     private final Intake intake = new Intake();
     private final Pinpoint localization = new Pinpoint();
     private final Turret turret = new Turret();
+    private final Board board = new Board();
     private final ElapsedTime timer = new ElapsedTime();
     private Follower follower;
     private DcMotorEx flywheel;
@@ -64,7 +66,7 @@ public class NewBeeAuto extends OpMode {
         Pinpoint.pp.resetPosAndIMU();
         poseApplied = false;
         turret.init(hardwareMap, true);
-        // 背板不绑定、不写位置；此自动使用固定转速，不依赖距离拟合。
+        board.init(hardwareMap);
     }
 
     private void updateLocalization() {
@@ -109,6 +111,7 @@ public class NewBeeAuto extends OpMode {
             telemetry.update();
             return;
         }
+        board.update();
         switch (state) {
             case START:
                 intake.stop();

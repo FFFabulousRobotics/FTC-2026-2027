@@ -17,6 +17,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 import org.firstinspires.ftc.teamcode.Auto.Position;
+import org.firstinspires.ftc.teamcode.Board;
 import org.firstinspires.ftc.teamcode.Intake;
 import org.firstinspires.ftc.teamcode.Pinpoint;
 import org.firstinspires.ftc.teamcode.Shoot;
@@ -29,9 +30,10 @@ public class ManualOpModeRobotCentric extends LinearOpMode {
     private final Pinpoint localization = new Pinpoint();
     private final Intake intake = new Intake();
     private final Shoot shoot = new Shoot();
+    private final Board boardControl = new Board();
     private final ElapsedTime shotTimer = new ElapsedTime();
     protected final Turret turret = new Turret();
-    protected ServoImplEx board;
+    protected Servo board;
     private ServoImplEx gate;
     private boolean shooting, intakeInitialized;
     private double yawOffsetDeg;
@@ -45,6 +47,7 @@ public class ManualOpModeRobotCentric extends LinearOpMode {
 
     protected void initShooter() {
         shoot.init(hardwareMap);
+        boardControl.init(hardwareMap);
         turret.init(hardwareMap, true);
     }
 
@@ -59,6 +62,7 @@ public class ManualOpModeRobotCentric extends LinearOpMode {
         double direction = (gamepad1.y ? 1 : 0) - (gamepad1.b ? 1 : 0);
         if (positionReady()) {
             telemetry.addData("Flywheel measured (ticks/s)", shoot.update());
+            boardControl.update();
             Pose goal = Pinpoint.pp.getPosX(DistanceUnit.INCH) > Position.MIDDLE
                     ? Position.SHOOT_POSE_2 : Position.SHOOT_POSE_1;
             Turret.AimResult aim = turret.update(
@@ -104,9 +108,7 @@ public class ManualOpModeRobotCentric extends LinearOpMode {
             gate.setDirection(Servo.Direction.FORWARD);
             gate.setPosition(GATE_CLOSED);
             gate.setPwmEnable();
-            board = hardwareMap.get(ServoImplEx.class, "board");
-            board.setPwmRange(new PwmControl.PwmRange(500, 2500));
-            board.setDirection(Servo.Direction.FORWARD);
+            board = hardwareMap.get(Servo.class, "board");
             // 不写背板位置；Static 只有方向键调整时才下发位置。
             intake.init(hardwareMap);
             intakeInitialized = true;

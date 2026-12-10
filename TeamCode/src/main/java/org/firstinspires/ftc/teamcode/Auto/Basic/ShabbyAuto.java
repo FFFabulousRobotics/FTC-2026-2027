@@ -13,6 +13,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.teamcode.Auto.Position;
+import org.firstinspires.ftc.teamcode.Board;
 import org.firstinspires.ftc.teamcode.Pinpoint;
 import org.firstinspires.ftc.teamcode.Turret;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
@@ -30,6 +31,7 @@ public class ShabbyAuto extends OpMode {
     private final DcMotor[] motors = new DcMotor[4]; // lf、rf、lb、rb
     private final Pinpoint localization = new Pinpoint();
     private final Turret turret = new Turret();
+    private final Board board = new Board();
     private final ElapsedTime timer = new ElapsedTime();
     private Pose startPose;
     private State state = State.WAITING;
@@ -54,6 +56,7 @@ public class ShabbyAuto extends OpMode {
         Pinpoint.pp.resetPosAndIMU();
         poseApplied = false;
         turret.init(hardwareMap, true);
+        board.init(hardwareMap);
     }
 
     @Override
@@ -77,6 +80,7 @@ public class ShabbyAuto extends OpMode {
     @Override
     public void loop() {
         Pose2D pose = updatePose();
+        if (isReady()) board.update();
         if (state == State.WAITING) {
             if (isReady()) {
                 originX = pose.getX(DistanceUnit.INCH);

@@ -47,7 +47,6 @@ public class StaticManualFieldCentric extends ManualOpModeRobotCentric {
         if (boardSteps != 0) {
             boardPosition = Range.clip(boardPosition + BOARD_STEP * boardSteps, 0, 1);
             board.setPosition(boardPosition);
-            board.setPwmEnable();
         }
         turret.holdServoCenter();
         flywheel.setVelocity(flywheelVelocity);
