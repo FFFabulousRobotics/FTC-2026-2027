@@ -1,7 +1,8 @@
 package org.firstinspires.ftc.teamcode;
 
 import com.bylazar.configurables.annotations.Configurable;
-import com.pedropathing.math.Pose;
+import com.pedropathing.geometry.Pose;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
@@ -11,6 +12,7 @@ import com.qualcomm.robotcore.util.Range;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
+import org.firstinspires.ftc.teamcode.Auto.Position;
 
 @Configurable
 public class Turret {
@@ -58,6 +60,7 @@ public class Turret {
     }
 
     private ServoImplEx leftturret, rightturret;
+    private GoBildaPinpointDriver pp;
     private double filteredOmega;
     private boolean omegaFilterInitialized;
     private double filteredTargetAngle;
@@ -101,6 +104,7 @@ public class Turret {
 
     /** 自动接手到手动时重新绑定硬件，沿用最后命令角，避免初始化回中。 */
     public void init(HardwareMap hardwareMap, boolean preserveAim) {
+        pp = hardwareMap.get(GoBildaPinpointDriver.class, "pp");
         leftturret = hardwareMap.get(ServoImplEx.class, "leftturret");
         rightturret = hardwareMap.get(ServoImplEx.class, "rightturret");
         PwmControl.PwmRange range = new PwmControl.PwmRange(500, 2500);
@@ -120,23 +124,28 @@ public class Turret {
 
     /** 目标相对车身的几何角度，单位弧度；不含旋转速度补偿。 */
     public double target() {
-        Pose goal = Shoot.target();
-        double headingDeg = Shoot.pp.getHeading(AngleUnit.DEGREES);
-        double x = turretX(Shoot.pp.getPosX(DistanceUnit.INCH), headingDeg);
-        double y = turretY(Shoot.pp.getPosY(DistanceUnit.INCH), headingDeg);
-        double absoluteYaw = Math.toDegrees(Math.atan2(goal.y() - y, goal.x() - x));
+        Pose goal = selectedTarget();
+        double headingDeg = pp.getHeading(AngleUnit.DEGREES);
+        double x = turretX(pp.getPosX(DistanceUnit.INCH), headingDeg);
+        double y = turretY(pp.getPosY(DistanceUnit.INCH), headingDeg);
+        double absoluteYaw = Math.toDegrees(Math.atan2(goal.getY() - y, goal.getX() - x));
         return Math.toRadians(normalizeDeg(absoluteYaw - headingDeg));
     }
 
-    /** 外部每轮先刷新 Pinpoint；这里复用 Shoot 的当前定位和选框逻辑。 */
+    private Pose selectedTarget() {
+        return pp.getPosX(DistanceUnit.INCH) > Position.MIDDLE
+                ? Position.SHOOT_POSE_2 : Position.SHOOT_POSE_1;
+    }
+
+    /** 外部每轮先刷新 Pinpoint；云台独立读取定位并选择目标。 */
     public AimResult update() {
-        Pose goal = Shoot.target();
+        Pose goal = selectedTarget();
         return update(
-                Shoot.pp.getPosX(DistanceUnit.INCH),
-                Shoot.pp.getPosY(DistanceUnit.INCH),
-                Shoot.pp.getHeading(AngleUnit.DEGREES),
-                Shoot.pp.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES),
-                goal.x(), goal.y(), 0.0);
+                pp.getPosX(DistanceUnit.INCH),
+                pp.getPosY(DistanceUnit.INCH),
+                pp.getHeading(AngleUnit.DEGREES),
+                pp.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES),
+                goal.getX(), goal.getY(), 0.0);
     }
 
     /**

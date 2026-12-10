@@ -20,6 +20,16 @@ apply from: '../build.dependencies.gradle'
 android {
     namespace = 'org.firstinspires.ftc.teamcode'
 
+    // 正式手动/自动的旧 Shoot 调用稍后迁移；所有 Test 均参与编译。
+    sourceSets.main.java {
+        exclude 'org/firstinspires/ftc/teamcode/ManualOpMode/Formal/ManualOpModeRobotCentric.java'
+        exclude 'org/firstinspires/ftc/teamcode/ManualOpMode/Formal/ManualOpModeFieldCentric.java'
+        exclude 'org/firstinspires/ftc/teamcode/ManualOpMode/Static/StaticManualFieldCentric.java'
+        exclude 'org/firstinspires/ftc/teamcode/ManualOpMode/Static/StaticManualRobotCentric.java'
+        exclude 'org/firstinspires/ftc/teamcode/Auto/Formal/NewBeeAuto.java'
+        exclude 'org/firstinspires/ftc/teamcode/Auto/Basic/ShabbyAuto.java'
+    }
+
     packagingOptions {
         jniLibs.useLegacyPackaging true
     }
