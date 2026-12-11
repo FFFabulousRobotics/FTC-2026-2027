@@ -11,8 +11,8 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 
-@TeleOp(name = "Pose Test", group = "Test")
-public class PoseTest extends OpMode {
+@TeleOp(name = "Pinpoint Position Tuner", group = "Tuning")
+public class PinpointPositionTuner extends OpMode {
     private static final double DRIVE_SCALE = 0.4;
     private static final Pose2D ZERO_POSE =
             new Pose2D(DistanceUnit.INCH, 0, 0, AngleUnit.DEGREES, 0);

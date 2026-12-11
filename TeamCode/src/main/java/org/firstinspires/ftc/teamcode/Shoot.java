@@ -92,7 +92,7 @@ public class Shoot {
 
         }
 
-        targetVelocity = Range.clip(ShootDistance, 0, 1900);
+        targetVelocity = Range.clip(ShootDistance, 0, 1900);//need tuning
         flywheel.setVelocity(targetVelocity);
     }
 

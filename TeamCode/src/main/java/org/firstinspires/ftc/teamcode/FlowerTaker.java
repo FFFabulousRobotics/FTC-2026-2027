@@ -33,7 +33,7 @@ public class FlowerTaker {
 
     public void update() {
         if(STATE) {
-            if(timer.seconds() - preTime > 0.2) {//need tuning
+            if(timer.seconds() - preTime > 0.4) {//need tuning
                 flowerTaker.setPosition(VIBRATE ? VIBRATE_POSITION : ON_POSITION);
                 VIBRATE = !VIBRATE;
             }

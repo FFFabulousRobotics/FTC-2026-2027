@@ -20,8 +20,8 @@ import java.util.*;
 
 /** 人工确认命中点，分别最小二乘拟合距离->ticks/s、距离->背板位置。 */
 @Configurable
-@TeleOp(name = "Shot Curve Fit", group = "Tuning")
-public class ShotCurveFit extends OpMode {
+@TeleOp(name = "飞轮与背板曲线拟合", group = "Tuning")
+public class ShootBoardCurveFit extends OpMode {
     public static double DISTANCE_IN = 20, TARGET_TICKS_S = 1500;
     public static double SDK_P = 0.0092 * 32767, SDK_F = 0.00020 * 32767;
     private static final double MAX_SPEED = 1900, CLOSED = 0, OPEN = 0.3;

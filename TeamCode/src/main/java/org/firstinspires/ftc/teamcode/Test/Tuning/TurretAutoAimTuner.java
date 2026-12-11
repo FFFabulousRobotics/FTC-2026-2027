@@ -15,8 +15,8 @@ import org.firstinspires.ftc.teamcode.Auto.Position;
 import org.firstinspires.ftc.teamcode.Pinpoint;
 import org.firstinspires.ftc.teamcode.Turret;
 
-@TeleOp(name = "Turret Test", group = "Test")
-public class TurretTest extends OpMode {
+@TeleOp(name = "Turret Auto Aim Tuner", group = "Tuning")
+public class TurretAutoAimTuner extends OpMode {
     private DcMotor leftFront, leftBack, rightFront, rightBack;
     private final Turret turret = new Turret();
     private final Pinpoint localization = new Pinpoint();
