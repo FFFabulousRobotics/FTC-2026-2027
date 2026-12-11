@@ -15,7 +15,7 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 /** SDK setVelocity 的 P/F 搜索；I=D=0，空载测试，不绑定送球或其他机构。 */
-@TeleOp(name = "飞轮PF自动调参", group = "Tuning")
+@TeleOp(name = "Flywheel PF Auto Tuner", group = "Tuning")
 public class FlywheelPFAutoTuner extends OpMode {
     static final double OLD_POWER_P = 0.0092, OLD_POWER_F = 0.00020;
     // Lynx 输出满量程为 32767；仅作等输出尺度的起点，采样/控制实现不同，仍需实测。

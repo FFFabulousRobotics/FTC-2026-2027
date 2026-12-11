@@ -12,16 +12,18 @@ public class Config {
      *
      * Expansion Hub
      * Motor:
-     * 0 rightflywheel
-     * 1 leftflywheel
-     * 2 TRANS
-     * 3 INTAKE
+     * 0 flywheel
+     * 1 TRANS
+     * 2 INTAKE
+     * 3
      *
-     * Servo:
+     * Servo Hub:
      * 0 gate
      * 1 leftturret
      * 2 rightturret
-     * 3 board
+     * 3 flowertaker
+     * 4 limelight
+     * 5 board
      */
 
 }

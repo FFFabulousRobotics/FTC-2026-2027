@@ -99,7 +99,8 @@ public class Shoot {
     public double update() {
         distance();
         velocity();
-        return flywheel.getVelocity();
+        currentVelocity = flywheel.getVelocity();
+        return currentVelocity;
     }
 
     public void stop() {
