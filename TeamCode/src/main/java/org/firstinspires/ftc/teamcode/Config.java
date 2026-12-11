@@ -24,6 +24,14 @@ public class Config {
      * 3 flowertaker
      * 4 limelight
      * 5 board
+     *
+     *
+     * Gamepad:
+     *    y
+     *  x   a
+     *    b
+     *
+     *
      */
 
 }

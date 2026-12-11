@@ -29,8 +29,6 @@ public class Shoot {
     }
 
     public void init(HardwareMap hardwareMap) {
-        pinpoint.init(hardwareMap);
-
         flywheel = hardwareMap.get(DcMotorEx.class, "flywheel");
         flywheel.setMotorEnable();
         flywheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);

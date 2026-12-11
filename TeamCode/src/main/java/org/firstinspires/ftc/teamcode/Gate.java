@@ -8,7 +8,7 @@ public class Gate {
 
     private double GATE_CLOSE = 0.0;
     private double GATE_OPEN = 0.3;
-    private boolean GATE_STATE = false;
+    public boolean GATE_STATE = false;
 
     public void init(HardwareMap hardwareMap) {
         gate = hardwareMap.get(Servo.class, "gate");
@@ -16,8 +16,26 @@ public class Gate {
         GATE_STATE = false;
     }
 
-    public void update() {
+    public void open() {
+        gate.setPosition(GATE_OPEN);
+        GATE_STATE = true;
+    }
+
+    public void close() {
+        gate.setPosition(GATE_CLOSE);
+        GATE_STATE = false;
+    }
+
+    public void toggle() {
         gate.setPosition(GATE_STATE ? GATE_CLOSE : GATE_OPEN);
         GATE_STATE = !GATE_STATE;
+    }
+
+    public String state() {
+        return GATE_STATE ? "true" : "false";
+    }
+
+    public double position() {
+        return gate.getPosition();
     }
 }

@@ -7,7 +7,6 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 public class FlowerTaker {
     private Servo flowerTaker;
     private ElapsedTime timer = new ElapsedTime();
-    private double preTime;
 
     private double OFF_POSITION = 0.5;
     private double ON_POSITION = 0.2;
@@ -18,10 +17,12 @@ public class FlowerTaker {
     public void init(HardwareMap hardwareMap) {
         flowerTaker = hardwareMap.get(Servo.class, "flowertaker");
         flowerTaker.setPosition(OFF_POSITION);
+        TAKER_STATE = VIBRATE = false;
     }
     public void closetheTaker() {
         flowerTaker.setPosition(OFF_POSITION);
         TAKER_STATE = false;
+        VIBRATE = false;
     }
 
     public void opentheTaker() {
@@ -32,12 +33,23 @@ public class FlowerTaker {
     }
 
     public void update() {
-        if(TAKER_STATE) {
-            if(timer.seconds() - preTime > 0.4) {//need tuning
-                flowerTaker.setPosition(VIBRATE ? VIBRATE_POSITION : ON_POSITION);
-                VIBRATE = !VIBRATE;
-            }
+        if(TAKER_STATE && timer.seconds() >= 0.4) {//need tuning
+            VIBRATE = !VIBRATE;
+            flowerTaker.setPosition(VIBRATE ? VIBRATE_POSITION : ON_POSITION);
+            timer.reset();
         }
-        preTime = timer.seconds();
+    }
+
+    public void toggle() {
+        if(TAKER_STATE) closetheTaker();
+        else opentheTaker();
+    }
+
+    public String state() {
+        return TAKER_STATE ? "true" : "false";
+    }
+
+    public double position() {
+        return flowerTaker.getPosition();
     }
 }
