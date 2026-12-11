@@ -4,6 +4,8 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.Board;
 import org.firstinspires.ftc.teamcode.Drive;
 import org.firstinspires.ftc.teamcode.FlowerTaker;
@@ -57,7 +59,7 @@ public class ManualOpMode extends OpMode {
 
         drive.update(gamepad1);
         flowerTaker.update();
-        shoot.update();
+        double velocity = shoot.update();
         turret.update();
         board.update();
 
@@ -88,8 +90,24 @@ public class ManualOpMode extends OpMode {
         }
 
         if(gamepad1.yWasPressed()) flowerTaker.toggle();
-        if(gamepad1.dpadUpWasPressed()) board.feedforward(true);
-        if(gamepad1.dpadDownWasPressed()) board.feedforward(false);
+        boolean up = gamepad1.dpadUpWasPressed(), down = gamepad1.dpadDownWasPressed();
+        if(gamepad1.dpad_up && gamepad1.dpad_down) board.resetFeed();
+        else if(up) board.feedforward(true);
+        else if(down) board.feedforward(false);
+
+        boolean left = gamepad1.dpadLeftWasPressed(), right = gamepad1.dpadRightWasPressed();
+        if(gamepad1.dpad_left && gamepad1.dpad_right) turret.resetFeed();
+        else if(left) turret.feedforward(true);
+        else if(right) turret.feedforward(false);
+
+        telemetry.addData("Distance (in)", "%.2f", Shoot.distance);
+        telemetry.addData("Flywheel target / actual (ticks/s)", "%.0f / %.1f", shoot.getTargetVelocity(), velocity);
+        telemetry.addData("Board position (0..1)", "%.3f", board.getPosition());
+        telemetry.addData("Board feed", "%+.3f", board.getFeed());
+        telemetry.addData("Turret feed (deg)", "%+.1f", turret.getFeed());
+        telemetry.addData("X / Y (in)", "%.2f / %.2f", Pinpoint.pp.getPosX(DistanceUnit.INCH), Pinpoint.pp.getPosY(DistanceUnit.INCH));
+        telemetry.addData("Heading (deg)", "%.1f", Pinpoint.pp.getHeading(AngleUnit.DEGREES));
+        telemetry.update();
     }
 
     @Override

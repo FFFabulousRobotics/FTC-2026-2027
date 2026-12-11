@@ -57,6 +57,7 @@ public class Turret {
 
     private ServoImplEx leftturret, rightturret;
     private GoBildaPinpointDriver pp;
+    private double yawOffsetDeg;
     private double filteredOmega;
     private boolean omegaFilterInitialized;
     private double filteredTargetAngle;
@@ -68,6 +69,7 @@ public class Turret {
     private double lastWrittenServo2Position = Double.NaN;
 
     public void init(HardwareMap hardwareMap) {
+        yawOffsetDeg = 0;
         omegaFilterInitialized = false;
         leftturret = hardwareMap.get(ServoImplEx.class, "leftturret");
         rightturret = hardwareMap.get(ServoImplEx.class, "rightturret");
@@ -94,6 +96,18 @@ public class Turret {
     /** 主循环先刷新 PP；自动按所在半场选目标。 */
     public AimResult update() {
         return update(null);
+    }
+
+    public void feedforward(boolean addsub) {
+        yawOffsetDeg = normalizeDeg(yawOffsetDeg + (addsub ? 1 : -1));
+    }
+
+    public void resetFeed() {
+        yawOffsetDeg = 0;
+    }
+
+    public double getFeed() {
+        return yawOffsetDeg;
     }
 
     /** 自动需要指定目标时，仅传入目标坐标。 */
@@ -144,7 +158,7 @@ public class Turret {
         double absoluteYaw = Math.toDegrees(
                 Math.atan2(targetVectorY, targetVectorX));
         double relativeAngle = normalizeDeg(
-                absoluteYaw - normalizeDeg(headingDeg));
+                absoluteYaw - normalizeDeg(headingDeg) + yawOffsetDeg);
         // Lead the servo by the robot's rotation over its response latency.
         double feedforward = -OMEGA_FEEDFORWARD_GAIN * filteredOmega * SERVO_RESPONSE_LATENCY;
         double targetAngle = normalizeDeg(relativeAngle + feedforward);

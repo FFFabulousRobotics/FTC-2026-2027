@@ -101,6 +101,10 @@ public class Shoot {
         return currentVelocity;
     }
 
+    public double getTargetVelocity() {
+        return targetVelocity;
+    }
+
     public void stop() {
         if (flywheel != null) {
             flywheel.setPower(0.0);

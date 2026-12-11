@@ -33,4 +33,16 @@ public class Board {
         feed += addsub ? 0.02 : -0.02;
         feed = Range.clip(feed, -BOARD_MAX_POSITION, BOARD_MAX_POSITION);
     }
+
+    public void resetFeed() {
+        feed = 0.0;
+    }
+
+    public double getFeed() {
+        return feed;
+    }
+
+    public double getPosition() {
+        return board.getPosition();
+    }
 }
