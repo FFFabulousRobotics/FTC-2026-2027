@@ -55,7 +55,7 @@ public class ShabbyAuto extends OpMode {
         localization.init(hardwareMap);
         Pinpoint.pp.resetPosAndIMU();
         poseApplied = false;
-        turret.init(hardwareMap, true);
+        turret.init(hardwareMap);
         board.init(hardwareMap);
     }
 

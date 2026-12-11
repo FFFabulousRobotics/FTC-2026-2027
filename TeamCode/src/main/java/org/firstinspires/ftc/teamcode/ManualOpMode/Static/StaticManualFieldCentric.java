@@ -29,7 +29,7 @@ public class StaticManualFieldCentric extends ManualOpModeRobotCentric {
         flywheel.setPower(0);
         flywheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        turret.initLocked(hardwareMap);
+        turret.init(hardwareMap, true);
         double previousPosition = board.getPosition();
         // 未知命令时仅设定首个按键的计算基准；这里不向背板下发位置。
         boardPosition = Double.isFinite(previousPosition) && previousPosition >= 0 && previousPosition <= 1
@@ -48,7 +48,7 @@ public class StaticManualFieldCentric extends ManualOpModeRobotCentric {
             boardPosition = Range.clip(boardPosition + BOARD_STEP * boardSteps, 0, 1);
             board.setPosition(boardPosition);
         }
-        turret.holdServoCenter();
+        turret.update();
         flywheel.setVelocity(flywheelVelocity);
         if (flywheelVelocity <= 0) flywheel.setPower(0);
         telemetry.addData("Flywheel measured (ticks/s)", flywheel.getVelocity());

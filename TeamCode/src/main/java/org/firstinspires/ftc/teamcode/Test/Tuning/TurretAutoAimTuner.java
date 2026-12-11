@@ -10,7 +10,6 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
-import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 import org.firstinspires.ftc.teamcode.Auto.Position;
 import org.firstinspires.ftc.teamcode.Pinpoint;
 import org.firstinspires.ftc.teamcode.Turret;
@@ -69,15 +68,10 @@ public class TurretAutoAimTuner extends OpMode {
         selectGoal();
         if (isReady()) drive();
         else stop();
-        if (!isReady() || gamepad1.y) {
-            turret.center();
-            aim = null;
-        } else {
-            aim = turret.update(pose.getX(DistanceUnit.INCH), pose.getY(DistanceUnit.INCH),
-                    pose.getHeading(AngleUnit.DEGREES),
-                    pinpoint.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES),
-                    goal.getX(), goal.getY(), 0.0);
-        }
+        if (isReady()) {
+            aim = turret.update(goal, gamepad1.y);
+            if (gamepad1.y) aim = null;
+        } else aim = null;
         showTelemetry();
     }
 

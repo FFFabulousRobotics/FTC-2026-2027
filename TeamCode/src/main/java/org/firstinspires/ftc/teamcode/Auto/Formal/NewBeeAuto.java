@@ -16,8 +16,6 @@ import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.ServoImplEx;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
-import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
-import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 import org.firstinspires.ftc.teamcode.Auto.Position;
 import org.firstinspires.ftc.teamcode.Board;
 import org.firstinspires.ftc.teamcode.Intake;
@@ -65,7 +63,7 @@ public class NewBeeAuto extends OpMode {
         goal = Position.SHOOT_POSE_1;
         Pinpoint.pp.resetPosAndIMU();
         poseApplied = false;
-        turret.init(hardwareMap, true);
+        turret.init(hardwareMap);
         board.init(hardwareMap);
     }
 
@@ -83,11 +81,7 @@ public class NewBeeAuto extends OpMode {
     }
 
     private void updateAiming() {
-        if (isReady()) turret.update(
-                Pinpoint.pp.getPosX(DistanceUnit.INCH), Pinpoint.pp.getPosY(DistanceUnit.INCH),
-                Pinpoint.pp.getHeading(AngleUnit.DEGREES),
-                Pinpoint.pp.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES),
-                goal.getX(), goal.getY(), 0);
+        if (isReady()) turret.update(goal);
     }
 
     @Override public void init_loop() {

@@ -1,6 +1,5 @@
 package org.firstinspires.ftc.teamcode.ManualOpMode.Formal;
 
-import com.pedropathing.geometry.Pose;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
@@ -15,8 +14,6 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
-import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
-import org.firstinspires.ftc.teamcode.Auto.Position;
 import org.firstinspires.ftc.teamcode.Board;
 import org.firstinspires.ftc.teamcode.Intake;
 import org.firstinspires.ftc.teamcode.Pinpoint;
@@ -36,7 +33,6 @@ public class ManualOpModeRobotCentric extends LinearOpMode {
     protected Servo board;
     private ServoImplEx gate;
     private boolean shooting, intakeInitialized;
-    private double yawOffsetDeg;
 
     protected boolean isFieldCentric() { return false; }
     protected boolean usesPositionAiming() { return true; }
@@ -48,7 +44,7 @@ public class ManualOpModeRobotCentric extends LinearOpMode {
     protected void initShooter() {
         shoot.init(hardwareMap);
         boardControl.init(hardwareMap);
-        turret.init(hardwareMap, true);
+        turret.init(hardwareMap);
     }
 
     protected void showShooterSettings() {
@@ -57,27 +53,16 @@ public class ManualOpModeRobotCentric extends LinearOpMode {
     }
 
     protected void updateShooter() {
-        boolean manual = gamepad1.y != gamepad1.b;
-        if (gamepad1.y && gamepad1.b) yawOffsetDeg = 0;
-        double direction = (gamepad1.y ? 1 : 0) - (gamepad1.b ? 1 : 0);
+        Turret.AimResult aim = turret.update(gamepad1);
         if (positionReady()) {
             telemetry.addData("Flywheel measured (ticks/s)", shoot.update());
             boardControl.update();
-            Pose goal = Pinpoint.pp.getPosX(DistanceUnit.INCH) > Position.MIDDLE
-                    ? Position.SHOOT_POSE_2 : Position.SHOOT_POSE_1;
-            Turret.AimResult aim = turret.update(
-                    Pinpoint.pp.getPosX(DistanceUnit.INCH), Pinpoint.pp.getPosY(DistanceUnit.INCH),
-                    Pinpoint.pp.getHeading(AngleUnit.DEGREES),
-                    Pinpoint.pp.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES),
-                    goal.getX(), goal.getY(), yawOffsetDeg, direction);
-            if (aim.manualOverride && aim.hasTarget) yawOffsetDeg = aim.yawOffsetDeg;
             telemetry.addData("Distance (in)", Shoot.distance);
-            telemetry.addData("Turret angle / trim (deg)", "%.1f / %.1f", aim.turretAngleDeg, yawOffsetDeg);
         } else {
             shoot.stop();
-            if (manual) turret.updateManual(direction);
             telemetry.addLine("PP 未就绪：暂停自动转速和瞄准，底盘和手动云台仍可控制");
         }
+        telemetry.addData("Turret angle / trim (deg)", "%.1f / %.1f", aim.turretAngleDeg, aim.yawOffsetDeg);
     }
 
     protected void stopShooter() { shoot.stop(); }

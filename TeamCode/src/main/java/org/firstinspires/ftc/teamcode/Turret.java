@@ -4,6 +4,7 @@ import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.geometry.Pose;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.ServoImplEx;
@@ -61,6 +62,8 @@ public class Turret {
 
     private ServoImplEx leftturret, rightturret;
     private GoBildaPinpointDriver pp;
+    private boolean locked;
+    private double yawOffsetDeg;
     private double filteredOmega;
     private boolean omegaFilterInitialized;
     private double filteredTargetAngle;
@@ -76,35 +79,11 @@ public class Turret {
         init(hardwareMap, false);
     }
 
-    public void setAimDeadbandDeg(double degrees) {
-        aimDeadbandDeg = Math.max(0, degrees);
-    }
-
-    /** Static Manual：两个舵机直接锁在 0.5，不叠加零位或预紧补偿。 */
-    public void initLocked(HardwareMap hardwareMap) {
-        leftturret = hardwareMap.get(ServoImplEx.class, "leftturret");
-        rightturret = hardwareMap.get(ServoImplEx.class, "rightturret");
-        PwmControl.PwmRange range = new PwmControl.PwmRange(500, 2500);
-        leftturret.setPwmRange(range);
-        rightturret.setPwmRange(range);
-        leftturret.setDirection(Servo.Direction.FORWARD);
-        rightturret.setDirection(Servo.Direction.FORWARD);
-        holdServoCenter();
-        leftturret.setPwmEnable();
-        rightturret.setPwmEnable();
-    }
-
-    public void holdServoCenter() {
-        filteredTargetAngle = 0;
-        lastServoPosition = lastServo1Position = lastServo2Position = 0.5;
-        lastWrittenServo1Position = lastWrittenServo2Position = 0.5;
-        leftturret.setPosition(0.5);
-        rightturret.setPosition(0.5);
-    }
-
-    /** 自动接手到手动时重新绑定硬件，沿用最后命令角，避免初始化回中。 */
-    public void init(HardwareMap hardwareMap, boolean preserveAim) {
-        pp = hardwareMap.get(GoBildaPinpointDriver.class, "pp");
+    /** locked=true 用于 Static Manual，两个舵机始终保持 0.5。 */
+    public void init(HardwareMap hardwareMap, boolean locked) {
+        this.locked = locked;
+        yawOffsetDeg = 0;
+        omegaFilterInitialized = false;
         leftturret = hardwareMap.get(ServoImplEx.class, "leftturret");
         rightturret = hardwareMap.get(ServoImplEx.class, "rightturret");
         PwmControl.PwmRange range = new PwmControl.PwmRange(500, 2500);
@@ -113,63 +92,88 @@ public class Turret {
         leftturret.setDirection(Servo.Direction.FORWARD);
         rightturret.setDirection(Servo.Direction.FORWARD);
         lastWrittenServo1Position = lastWrittenServo2Position = Double.NaN;
-        // 新 OpMode 会新建 Turret 对象，从 SDK 最近的双舵机命令还原角度，避免默认 0° 回中。
-        double previousBase = (leftturret.getPosition() + rightturret.getPosition()) * 0.5;
-        double previousAngle = (previousBase - 0.5 - TURRET_SERVO_OFFSET)
-                * TURRET_SERVO_RANGE_DEG / (TURRET_ANGLE_SIGN * TURRET_GEAR_RATIO);
-        if (preserveAim && isAngleSafe(previousAngle)) {
-            filteredTargetAngle = previousAngle;
-            omegaFilterInitialized = false;
-            lastUpdateNanos = System.nanoTime();
-            commandTurretAngle(filteredTargetAngle);
-        } else {
-            omegaFilterInitialized = false;
-            center();
+        if (locked) holdServoCenter();
+        else {
+            pp = hardwareMap.get(GoBildaPinpointDriver.class, "pp");
+            // 沿用 SDK 最近的双舵机命令；不初始化、归零或刷新 PP。
+            double previousBase = (leftturret.getPosition() + rightturret.getPosition()) * 0.5;
+            double previousAngle = (previousBase - 0.5 - TURRET_SERVO_OFFSET)
+                    * TURRET_SERVO_RANGE_DEG / (TURRET_ANGLE_SIGN * TURRET_GEAR_RATIO);
+            if (isAngleSafe(previousAngle)) {
+                filteredTargetAngle = previousAngle;
+                lastUpdateNanos = System.nanoTime();
+                commandTurretAngle(filteredTargetAngle);
+            } else center();
         }
+        leftturret.setPwmEnable();
+        rightturret.setPwmEnable();
     }
 
-    /** 目标相对车身的几何角度，单位弧度；不含旋转速度补偿。 */
-    public double target() {
-        Pose goal = selectedTarget();
-        double headingDeg = pp.getHeading(AngleUnit.DEGREES);
-        double x = turretX(pp.getPosX(DistanceUnit.INCH), headingDeg);
-        double y = turretY(pp.getPosY(DistanceUnit.INCH), headingDeg);
-        double absoluteYaw = Math.toDegrees(Math.atan2(goal.getY() - y, goal.getX() - x));
-        return Math.toRadians(normalizeDeg(absoluteYaw - headingDeg));
-    }
-
-    private Pose selectedTarget() {
-        return pp.getPosX(DistanceUnit.INCH) > Position.MIDDLE
-                ? Position.SHOOT_POSE_2 : Position.SHOOT_POSE_1;
-    }
-
-    /** 外部每轮先刷新 Pinpoint；云台独立读取定位并选择目标。 */
+    /** 主循环先刷新 PP；自动按所在半场选目标。 */
     public AimResult update() {
-        Pose goal = selectedTarget();
-        return update(
-                pp.getPosX(DistanceUnit.INCH),
-                pp.getPosY(DistanceUnit.INCH),
-                pp.getHeading(AngleUnit.DEGREES),
-                pp.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES),
-                goal.getX(), goal.getY(), 0.0);
+        return updateTarget(null, 0);
     }
 
-    /**
-     * Aims the turret at (targetX, targetY). Call once per loop.
-     *
-     * @param headingDeg       robot heading, degrees
-     * @param omegaDegPerSec   robot angular velocity, degrees/second
-     * @param yawOffsetDeg     driver trim added to the aim angle
-     */
-    public AimResult update(double robotX, double robotY, double headingDeg,
-                            double omegaDegPerSec, double targetX, double targetY,
-                            double yawOffsetDeg) {
-        return update(robotX, robotY, headingDeg, omegaDegPerSec,
-                targetX, targetY, yawOffsetDeg, 0.0);
+    /** 手动优先：Y/B 调整，松手保留修正，Y+B 清除修正。 */
+    public AimResult update(Gamepad gamepad1) {
+        if (gamepad1.y && gamepad1.b) yawOffsetDeg = 0;
+        double direction = (gamepad1.y ? 1 : 0) - (gamepad1.b ? 1 : 0);
+        return updateTarget(null, direction);
+    }
+
+    /** 自动需要指定目标时，仅传入目标坐标。 */
+    public AimResult update(Pose goal) {
+        return updateTarget(goal, 0);
+    }
+
+    /** 定点测试的回中覆盖；正常自动和手动不需要此重载。 */
+    public AimResult update(Pose goal, boolean centerOverride) {
+        if (centerOverride && !locked) {
+            center();
+            AimResult result = new AimResult();
+            result.turretAngleDeg = filteredTargetAngle;
+            result.yawOffsetDeg = yawOffsetDeg;
+            return result;
+        }
+        return updateTarget(goal, 0);
+    }
+
+    private void holdServoCenter() {
+        filteredTargetAngle = 0;
+        lastServoPosition = lastServo1Position = lastServo2Position = 0.5;
+        lastWrittenServo1Position = lastWrittenServo2Position = 0.5;
+        leftturret.setPosition(0.5);
+        rightturret.setPosition(0.5);
+    }
+
+    private AimResult updateTarget(Pose goal, double manualDirection) {
+        AimResult result = new AimResult();
+        result.turretAngleDeg = filteredTargetAngle;
+        result.yawOffsetDeg = yawOffsetDeg;
+        if (locked) {
+            holdServoCenter();
+            result.turretAngleDeg = 0;
+            return result;
+        }
+        if (pp.getDeviceStatus() != GoBildaPinpointDriver.DeviceStatus.READY) {
+            omegaFilterInitialized = false;
+            if (manualDirection != 0) {
+                result = updateManual(manualDirection);
+                result.yawOffsetDeg = yawOffsetDeg;
+            } else lastUpdateNanos = System.nanoTime();
+            return result;
+        }
+        double x = pp.getPosX(DistanceUnit.INCH), y = pp.getPosY(DistanceUnit.INCH);
+        if (goal == null) goal = x > Position.MIDDLE ? Position.SHOOT_POSE_2 : Position.SHOOT_POSE_1;
+        result = calculateAim(x, y, pp.getHeading(AngleUnit.DEGREES),
+                pp.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES),
+                goal.getX(), goal.getY(), yawOffsetDeg, manualDirection);
+        if (result.manualOverride && result.hasTarget) yawOffsetDeg = result.yawOffsetDeg;
+        return result;
     }
 
     /** Nonzero manualDirection overrides automatic aiming and returns the learned trim. */
-    public AimResult update(double robotX, double robotY, double headingDeg,
+    private AimResult calculateAim(double robotX, double robotY, double headingDeg,
                             double omegaDegPerSec, double targetX, double targetY,
                             double yawOffsetDeg, double manualDirection) {
         AimResult result = new AimResult();
@@ -267,34 +271,18 @@ public class Turret {
     }
 
     /** 固定角度模式：松手保持，按键只改变车身相对角度，不计算目标方位。 */
-    public AimResult updateManual(double direction) {
+    private AimResult updateManual(double direction) {
         double dt = calculateDtSeconds();
         double controlDt = dt > 0 ? Math.min(dt, Math.max(0.001, TURRET_CONTROL_MAX_DT_S)) : 0.02;
         return manualTurn(new AimResult(), direction, controlDt, Double.NaN);
     }
 
-    public void center() {
+    private void center() {
         filteredTargetAngle = 0;
         // Keep the smoothing time base current while a center override is held
         // so auto-aim resumes smoothly when the override is released.
         lastUpdateNanos = System.nanoTime();
         commandTurretAngle(0);
-    }
-
-    /**
-     * Immediately holds a fixed robot-relative turret angle. The normal paired-
-     * servo interlock preload is applied by {@link #commandTurretAngle(double)}.
-     */
-    public void lockTurretAtAngle(double angleDeg) {
-        if (!isAngleSafe(angleDeg)) {
-            center();
-            return;
-        }
-
-        filteredTargetAngle = angleDeg;
-        omegaFilterInitialized = false;
-        lastUpdateNanos = System.nanoTime();
-        commandTurretAngle(angleDeg);
     }
 
     public double getLastServoPosition() {
@@ -372,11 +360,11 @@ public class Turret {
         return nearestEquivalent;
     }
 
-    public static double turretX(double robotX, double headingDeg) {
+    private static double turretX(double robotX, double headingDeg) {
         return robotX - TURRET_REAR_OFFSET_IN * Math.cos(Math.toRadians(headingDeg));
     }
 
-    public static double turretY(double robotY, double headingDeg) {
+    private static double turretY(double robotY, double headingDeg) {
         return robotY - TURRET_REAR_OFFSET_IN * Math.sin(Math.toRadians(headingDeg));
     }
 
