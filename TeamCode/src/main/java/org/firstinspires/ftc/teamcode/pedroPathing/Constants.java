@@ -27,7 +27,7 @@ public class Constants {
     public static FollowerConstants followerConstants = new FollowerConstants()
             .forwardZeroPowerAcceleration(-41.278)  // [3] 前进，in/s²，负数
             .lateralZeroPowerAcceleration(-59.7819) // [4] 横移，in/s²，负数
-            .mass(14.3)                            // [5] 含电池整车质量，kg
+            .mass(14.9)                            // [5] 含电池整车质量，kg
             // [6] Translational Tuner，P、I、D、F
             .translationalPIDFCoefficients(new PIDFCoefficients(0.1, 0, 0, 0))
             // [7] Heading Tuner，P、I、D、F

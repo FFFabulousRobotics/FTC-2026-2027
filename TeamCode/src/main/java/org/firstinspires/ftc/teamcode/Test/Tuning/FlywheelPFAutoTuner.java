@@ -4,9 +4,9 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.Range;
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.Shoot;
 import java.io.*;
@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
-/** 与 Shoot 共用功率公式，空载搜索 P/F。 */
+/** 旧版自算功率 P/F 实验，参数不适用于 SDK setVelocity。 */
 @TeleOp(name = "Flywheel PF Auto Tuner", group = "Tuning")
 public class FlywheelPFAutoTuner extends OpMode {
     static final double SEED_P = 0.0184, SEED_F = 0.00040;
@@ -39,12 +39,7 @@ public class FlywheelPFAutoTuner extends OpMode {
     private String status = "空载测试：X 开始；B 立即停止；约 2 分钟";
 
     @Override public void init() {
-        flywheel = hardwareMap.get(DcMotorEx.class, "flywheel");
-        flywheel.setMotorEnable();
-        flywheel.setDirection(DcMotorSimple.Direction.FORWARD);
-        flywheel.setPower(0);
-        flywheel.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        flywheel = Shoot.initFlywheel(hardwareMap, DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         Iterator<VoltageSensor> sensors = hardwareMap.voltageSensor.iterator();
         if (sensors.hasNext()) battery = sensors.next();
         telemetry.setMsTransmissionInterval(100);
@@ -58,8 +53,8 @@ public class FlywheelPFAutoTuner extends OpMode {
         double now = clock.seconds();
         double dt = now - lastSample;
         if (dt > 0.25) { finish(State.FAILED, "采样间隔超过 250ms，结果无效；请排除卡顿后重测"); show(); return; }
-        measured = Math.abs(flywheel.getVelocity());
-        if (!Double.isFinite(measured) || measured > 2200) {
+        measured = flywheel.getVelocity();
+        if (!Double.isFinite(measured) || Math.abs(measured) > 2200) {
             finish(State.FAILED, "测速异常或超过 2200 ticks/s，已停止"); show(); return;
         }
         double elapsed = now - phaseStart;
@@ -67,7 +62,7 @@ public class FlywheelPFAutoTuner extends OpMode {
         if (phase < 0 && elapsed > 0.8 && measured < 50) {
             finish(State.FAILED, "未读到有效转速，检查 flywheel 编码器/电机配置"); show(); return;
         }
-        flywheel.setPower(Shoot.flywheelPower(target, measured, current.p, current.f));
+        flywheel.setPower(Range.clip(current.f * target + current.p * (target - measured), 0.0, 1.0));
         if (dt < 0.01) { show(); return; }
         lastSample = now;
         if (now - lastVoltageTime >= 0.5) {

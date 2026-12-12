@@ -13,12 +13,9 @@ import org.firstinspires.ftc.teamcode.Auto.Position;
 
 @Configurable
 public class Shoot {
-    public static double P = 0.0184;
-    public static double F = 0.00040;
     public static double distance;
     private double targetVelocity;
 
-    private final Pinpoint pinpoint = new Pinpoint();
     private DcMotorEx flywheel;
 
     private boolean MOVING_SHOOT;
@@ -32,12 +29,21 @@ public class Shoot {
     }
 
     public void init(HardwareMap hardwareMap) {
-        flywheel = hardwareMap.get(DcMotorEx.class, "flywheel");
+        flywheel = initFlywheel(hardwareMap);
+    }
+
+    public static DcMotorEx initFlywheel(HardwareMap hardwareMap) {
+        return initFlywheel(hardwareMap, DcMotor.RunMode.RUN_USING_ENCODER);
+    }
+
+    public static DcMotorEx initFlywheel(HardwareMap hardwareMap, DcMotor.RunMode mode) {
+        DcMotorEx flywheel = hardwareMap.get(DcMotorEx.class, "flywheel");
         flywheel.setMotorEnable();
         flywheel.setPower(0.0);
-        flywheel.setDirection(DcMotorSimple.Direction.FORWARD);
-        flywheel.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        flywheel.setDirection(DcMotorSimple.Direction.REVERSE);
+        flywheel.setMode(mode);
         flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        return flywheel;
     }
 
     public static double distance() {
@@ -82,10 +88,6 @@ public class Shoot {
         targetVelocity = Range.clip(ShootDistance, 0, 1900);//need tuning
     }
 
-    public static double flywheelPower(double target, double measured, double p, double f) {
-        return Range.clip(f * target + p * (target - measured), 0.0, 1.0);
-    }
-
     public double update() {
         distance();
         velocity();
@@ -94,9 +96,8 @@ public class Shoot {
 
     public double updateFixed(double ticksPerSecond) {
         targetVelocity = ticksPerSecond;
-        double currentVelocity = Math.abs(flywheel.getVelocity());
-        flywheel.setPower(flywheelPower(targetVelocity, currentVelocity, P, F));
-        return currentVelocity;
+        flywheel.setVelocity(targetVelocity);
+        return flywheel.getVelocity();
     }
 
     public double getTargetVelocity() {
@@ -105,7 +106,7 @@ public class Shoot {
 
     public void stop() {
         if (flywheel != null) {
-            flywheel.setPower(0.0);
+            flywheel.setVelocity(0);
             flywheel.setMotorDisable();
         }
     }

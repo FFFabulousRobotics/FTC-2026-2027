@@ -6,7 +6,6 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.Range;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
@@ -33,12 +32,7 @@ public class ShootBoardCurveFit extends OpMode {
 
     @Override public void init() {
         drive.init(hardwareMap);
-        flywheel = hardwareMap.get(DcMotorEx.class, "flywheel");
-        flywheel.setMotorEnable();
-        flywheel.setDirection(DcMotorSimple.Direction.FORWARD);
-        flywheel.setPower(0);
-        flywheel.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        flywheel = Shoot.initFlywheel(hardwareMap);
         intake = hardwareMap.get(DcMotorEx.class, "INTAKE");
         trans = hardwareMap.get(DcMotorEx.class, "TRANS");
         for (DcMotorEx motor : new DcMotorEx[]{intake, trans}) {
@@ -81,12 +75,11 @@ public class ShootBoardCurveFit extends OpMode {
             board.setPosition(boardPosition);
         }
         if (gamepad1.xWasPressed()) enabled = !enabled;
-        double measured = Math.abs(flywheel.getVelocity());
-        if (!Double.isFinite(measured) || measured > 2200) {
+        double measured = flywheel.getVelocity();
+        if (!Double.isFinite(measured) || Math.abs(measured) > 2200) {
             stopAll(); show(); return;
         }
-        flywheel.setPower(enabled && TARGET_TICKS_S > 0
-                ? Shoot.flywheelPower(TARGET_TICKS_S, measured, Shoot.P, Shoot.F) : 0);
+        flywheel.setVelocity(enabled ? TARGET_TICKS_S : 0);
         if (enabled) feed(1);
         else if (gamepad1.left_bumper) feed(-1);
         else if (gamepad1.left_trigger_pressed) feed(1);
@@ -102,13 +95,13 @@ public class ShootBoardCurveFit extends OpMode {
         enabled = false;
         if (intake != null) intake.setPower(0);
         if (trans != null) trans.setPower(0);
-        if (flywheel != null) flywheel.setPower(0);
+        if (flywheel != null) flywheel.setVelocity(0);
     }
 
     private void show() {
         boolean ready = Pinpoint.pp.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
         telemetry.addData("Target / Current velocity (ticks/s)", "%.0f / %.1f",
-                TARGET_TICKS_S, Math.abs(flywheel.getVelocity()));
+                TARGET_TICKS_S, flywheel.getVelocity());
         telemetry.addData("Board position", "%.3f", boardPosition);
         telemetry.addData("Distance (in)", "%.2f", ready ? Math.hypot(
                 Pinpoint.pp.getPosX(DistanceUnit.INCH), Pinpoint.pp.getPosY(DistanceUnit.INCH)) : Double.NaN);
