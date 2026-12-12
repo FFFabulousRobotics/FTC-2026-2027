@@ -42,17 +42,28 @@ public class NewBeeAuto extends OpMode {
     private boolean useFlowerTaker;
     private double velocity;
     private String error;
+    private final boolean pathOnly;
+
+    public NewBeeAuto() {
+        this(false);
+    }
+
+    protected NewBeeAuto(boolean pathOnly) {
+        this.pathOnly = pathOnly;
+    }
 
     @Override
     public void init() {
         go.init(hardwareMap);
-        gate.init(hardwareMap);
-        intake.init(hardwareMap);
-        flowerTaker.init(hardwareMap);
-        shoot.init(hardwareMap);
-        shoot.setShootMode(false);
-        board.init(hardwareMap);
-        turret.init(hardwareMap);
+        if (!pathOnly) {
+            gate.init(hardwareMap);
+            intake.init(hardwareMap);
+            flowerTaker.init(hardwareMap);
+            shoot.init(hardwareMap);
+            shoot.setShootMode(false);
+            board.init(hardwareMap);
+            turret.init(hardwareMap);
+        }
         shots = 0;
         error = null;
         enter(State.WAIT_PP);
@@ -65,6 +76,7 @@ public class NewBeeAuto extends OpMode {
         telemetry.addData("START1", "%.2f / %.2f / %.1f°",
                 start.getX(), start.getY(), Math.toDegrees(start.getHeading()));
         telemetry.addData("Pinpoint", ready ? "就绪" : "校准中，保持静止");
+        if (pathOnly) telemetry.addLine("仅跑双花路径，所有机构不启用");
         telemetry.update();
     }
 
@@ -82,8 +94,8 @@ public class NewBeeAuto extends OpMode {
     @Override
     public void loop() {
         if (state == State.WAIT_PP) {
-            // START1 与 SHOOT1 重合，直接准备预装球。
-            if (go.prepare(Position.START_POSE_1)) enter(State.AIM);
+            // START1 与 SHOOT1 重合，测试时直接计时停留。
+            if (go.prepare(Position.START_POSE_1)) enter(pathOnly ? State.SHOOT : State.AIM);
             else if (timer.seconds() >= TimeConstants.READY_TIMEOUT) fail("起点定位超时");
         } else if (state != State.DONE && state != State.FAILED) {
             if (!go.update()) fail("定位异常");
@@ -92,12 +104,7 @@ public class NewBeeAuto extends OpMode {
                     go.stop();
                     enter(State.DONE);
                 } else if (timer.seconds() >= TimeConstants.MOVE_TIMEOUT) fail("停车超时");
-            } else {
-                velocity = shoot.update();
-                board.update();
-                flowerTaker.update();
-                updateAuto(turret.update());
-            }
+            } else updateAuto();
         }
 
         Pose pose = go.getPose();
@@ -105,18 +112,25 @@ public class NewBeeAuto extends OpMode {
         if (error != null) telemetry.addData("Error", error);
         telemetry.addData("X / Y / Heading", "%.2f / %.2f / %.1f°",
                 pose.getX(), pose.getY(), Math.toDegrees(pose.getHeading()));
-        if (state != State.PARK && state != State.DONE && state != State.FAILED) {
+        if (!pathOnly && state != State.PARK && state != State.DONE && state != State.FAILED) {
             telemetry.addData("Target / Current", "%.0f / %.0f", shoot.getTargetVelocity(), velocity);
         }
         telemetry.update();
     }
 
-    private void updateAuto(Turret.AimResult aim) {
+    private void updateAuto() {
+        Turret.AimResult aim = null;
+        if (!pathOnly) {
+            velocity = shoot.update();
+            board.update();
+            flowerTaker.update();
+            aim = turret.update();
+        }
         double dt = timer.seconds();
         switch (state) {
             case AIM:
                 boolean atShoot = shots == 0 ? go.near(Position.SHOOT_1) : go.arrived();
-                boolean ready = atShoot && aim.hasTarget && Math.abs(aim.aimErrorDeg) <= 3
+                boolean ready = atShoot && aim != null && aim.hasTarget && Math.abs(aim.aimErrorDeg) <= 3
                         && shoot.getTargetVelocity() > 0 && velocity > 0
                         && Math.abs(velocity - shoot.getTargetVelocity()) <= 40;
                 if (!ready) {
@@ -132,26 +146,30 @@ public class NewBeeAuto extends OpMode {
 
             case SHOOT:
                 if (dt >= TimeConstants.SHOOT_WAIT) {
-                    gate.close();
-                    intake.stop();
+                    if (!pathOnly) {
+                        gate.close();
+                        intake.stop();
+                    }
                     shots++;
                     if (shots == totalShots()) {
-                        shoot.stop();
+                        if (!pathOnly) shoot.stop();
                         toPark();
                         enter(State.PARK);
                     } else {
                         toPickup(shots);
                         enter(State.TO_PRE);
                     }
-                } else if (dt >= TimeConstants.SHOOT_FEED_DELAY) {
+                } else if (!pathOnly && dt >= TimeConstants.SHOOT_FEED_DELAY) {
                     intake.feed();
                 }
                 break;
 
             case TO_PRE:
                 if (go.arrived()) {
-                    if (useFlowerTaker) flowerTaker.opentheTaker();
-                    intake.intake();
+                    if (!pathOnly) {
+                        if (useFlowerTaker) flowerTaker.opentheTaker();
+                        intake.intake();
+                    }
                     enter(State.PRE);
                 }
                 break;
@@ -164,7 +182,7 @@ public class NewBeeAuto extends OpMode {
                 break;
 
             case INTAKING:
-                // 贴墙到位后撤掉底盘动力，避免持续顶墙。
+                // 到吸取点后撤掉底盘动力，避免持续前推。
                 if (go.near(taking, 0.5)) {
                     go.stop();
                     enter(State.COLLECT);
@@ -173,8 +191,10 @@ public class NewBeeAuto extends OpMode {
 
             case COLLECT:
                 if (dt >= TimeConstants.INTAKE_WAIT) {
-                    if (useFlowerTaker) flowerTaker.closetheTaker();
-                    intake.stop();
+                    if (!pathOnly) {
+                        if (useFlowerTaker) flowerTaker.closetheTaker();
+                        intake.stop();
+                    }
                     go.from(taking).lineTo(pre).follow(0.45);
                     enter(State.RETREAT);
                 }
@@ -188,7 +208,7 @@ public class NewBeeAuto extends OpMode {
                 break;
 
             case TO_SHOOT:
-                if (go.arrived()) enter(State.AIM);
+                if (go.arrived()) enter(pathOnly ? State.SHOOT : State.AIM);
                 break;
         }
         if (timer.seconds() >= TimeConstants.MOVE_TIMEOUT) fail("路径超时");
@@ -238,6 +258,7 @@ public class NewBeeAuto extends OpMode {
     @Override
     public void stop() {
         go.stop();
+        if (pathOnly) return;
         shoot.stop();
         intake.stop();
         gate.close();

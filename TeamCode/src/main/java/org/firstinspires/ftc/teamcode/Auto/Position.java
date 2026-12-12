@@ -7,6 +7,8 @@ import com.pedropathing.geometry.Pose;
 public class Position {
     private static final double HALF_LENGTH = 21.0 / 2.54;
     private static final double HALF_WIDTH = 21.1 / 2.54;
+    // Visualizer 上花朵朝场内的外缘距墙约 3.85 in。
+    private static final double FLOWER_EDGE = 3.85;
 
     // 双方共用己方视角的 Visualizer 坐标，单位为英寸。
     public static Pose START_POSE_1 = new Pose(56, 8, Math.toRadians(90));
@@ -26,11 +28,11 @@ public class Position {
         return y > HIVE_CENTER.getY() ? GOAL_2 : GOAL_1;
     }
 
-    // 预备点对正后直进，取花时按车头贴墙计算车身中心。
+    // 从预备点直进到车头贴花朵外缘，坐标取车身中心。
     public static final Pose FLOWER_1_PRED = new Pose(21, 47.17, Math.toRadians(180));
-    public static final Pose FLOWER_1_INTAKING = new Pose(HALF_LENGTH, 47.17, Math.toRadians(180));
+    public static final Pose FLOWER_1_INTAKING = new Pose(FLOWER_EDGE + HALF_LENGTH, FLOWER_1_PRED.getY(), FLOWER_1_PRED.getHeading());
     public static final Pose FLOWER_2_PRED = new Pose(47.17, 120.5, Math.toRadians(90));
-    public static final Pose FLOWER_2_INTAKING = new Pose(47.17, 141.5 - HALF_LENGTH, Math.toRadians(90));
+    public static final Pose FLOWER_2_INTAKING = new Pose(FLOWER_2_PRED.getX(), 141.5 - FLOWER_EDGE - HALF_LENGTH, FLOWER_2_PRED.getHeading());
     public static final Pose GARDEN_PRED = new Pose(8.75, 16.75, Math.toRadians(-90));
     public static final Pose GARDEN_INTAKING = new Pose(8.75, 8.75, Math.toRadians(-90));
 
