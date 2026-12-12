@@ -5,13 +5,44 @@ import com.pedropathing.geometry.Pose;
 
 
 public class Position {
-    // 所有 Pedro Pose 均为弧度，实测角度在这里显式转换。
-    public static Pose START_POSE_1 = new Pose(0, 0, 0);
-    public static Pose START_POSE_2 = new Pose(118.18, 48.09, Math.toRadians(-92.48));
-    public static Pose SHOOT_POSE_1 = new Pose(47.72, 1.71, Math.toRadians(-0.53));
-    public static Pose SHOOT_POSE_2 = new Pose(68.4, 3.20, Math.toRadians(-0.11));
-    public static Pose GARDEN = new Pose(-0.56, 52.07, Math.toRadians(174.40));
-    public static Pose FLOWER;
-    public static Pose PARK = new Pose(95.6, 46.85, Math.toRadians(-94.17));
-    public static double MIDDLE = ( 47.72 + 68.4 ) / 2.0;
+    private static final double HALF_LENGTH = 21.0 / 2.54;
+    private static final double HALF_WIDTH = 21.1 / 2.54;
+
+    // 双方共用己方视角的 Visualizer 坐标，单位为英寸。
+    public static Pose START_POSE_1 = new Pose(56, 8, Math.toRadians(90));
+    // 车尾贴左墙，车身右侧贴装载区上方胶带的外沿。
+    public static Pose START_POSE_2 = new Pose(HALF_LENGTH, 141.5 * 5 / 6 + HALF_WIDTH, 0);
+
+    public static Pose SHOOT_1 = START_POSE_1;
+    // 从对称点 (60, 133.5) 向场内退 1.5 英寸，避开上边墙。
+    public static Pose SHOOT_2 = new Pose(60, 132, Math.toRadians(-90));
+
+    // 筒口取各自朝上时的中心投影。
+    public static final Pose GOAL_1 = new Pose(58, 55, 0);
+    public static final Pose GOAL_2 = new Pose(58, 86.5, 0);
+    public static final Pose HIVE_CENTER = new Pose(58, 70.75, 0);
+
+    public static Pose getShootTarget(double y) {
+        return y > HIVE_CENTER.getY() ? GOAL_2 : GOAL_1;
+    }
+
+    // 预备点对正后直进，取花时按车头贴墙计算车身中心。
+    public static final Pose FLOWER_1_PRED = new Pose(21, 47.17, Math.toRadians(180));
+    public static final Pose FLOWER_1_INTAKING = new Pose(HALF_LENGTH, 47.17, Math.toRadians(180));
+    public static final Pose FLOWER_2_PRED = new Pose(47.17, 120.5, Math.toRadians(90));
+    public static final Pose FLOWER_2_INTAKING = new Pose(47.17, 141.5 - HALF_LENGTH, Math.toRadians(90));
+    public static final Pose GARDEN_PRED = new Pose(8.75, 16.75, Math.toRadians(-90));
+    public static final Pose GARDEN_INTAKING = new Pose(8.75, 8.75, Math.toRadians(-90));
+
+    // 己方装载区，车头进入约 3 英寸。
+    public static final Pose PARK = new Pose(16.25, 106.13, Math.toRadians(180));
+    // 车尾贴左墙，车头朝右，车身覆盖装载区上沿约 2.9 英寸。
+    public static final Pose PARK_2 = new Pose(HALF_LENGTH, 112.5, 0);
+
+    // 手动 RB 校准，车头朝右，车尾贴左墙，车身左侧贴上墙。
+    public static final Pose MANUAL_RESET = new Pose(HALF_LENGTH, 141.5 - HALF_WIDTH, 0);
+
+    // 保留旧路线入口，默认取左墙花。
+    public static final Pose FLOWER = FLOWER_1_INTAKING;
+    public static final Pose GARDEN = GARDEN_INTAKING;
 }

@@ -4,9 +4,7 @@ import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.geometry.Pose;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.hardware.HardwareMap;
-import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
-import com.qualcomm.robotcore.hardware.ServoImplEx;
 import com.qualcomm.robotcore.util.Range;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
@@ -42,8 +40,7 @@ public class Turret {
     /** Caps the time used by the slew limiter after a delayed robot loop. */
     public static double TURRET_CONTROL_MAX_DT_S = 0.05;
 
-    // One servo pulse step (1 us over the 500-2500 us range).
-    private static final double SERVO_POSITION_QUANTUM = 1.0 / 2000.0;
+    private static final double SERVO_POSITION_QUANTUM = 0.0005;
 
     /** What the aim loop produced this iteration — feed telemetry with it. */
     public static class AimResult {
@@ -55,7 +52,7 @@ public class Turret {
         public boolean wrapProtected;
     }
 
-    private ServoImplEx leftturret, rightturret;
+    private Servo leftturret, rightturret;
     private GoBildaPinpointDriver pp;
     private double yawOffsetDeg;
     private double filteredOmega;
@@ -71,11 +68,8 @@ public class Turret {
     public void init(HardwareMap hardwareMap) {
         yawOffsetDeg = 0;
         omegaFilterInitialized = false;
-        leftturret = hardwareMap.get(ServoImplEx.class, "leftturret");
-        rightturret = hardwareMap.get(ServoImplEx.class, "rightturret");
-        PwmControl.PwmRange range = new PwmControl.PwmRange(500, 2500);
-        leftturret.setPwmRange(range);
-        rightturret.setPwmRange(range);
+        leftturret = hardwareMap.get(Servo.class, "leftturret");
+        rightturret = hardwareMap.get(Servo.class, "rightturret");
         leftturret.setDirection(Servo.Direction.FORWARD);
         rightturret.setDirection(Servo.Direction.FORWARD);
         lastWrittenServo1Position = lastWrittenServo2Position = Double.NaN;
@@ -89,8 +83,6 @@ public class Turret {
             lastUpdateNanos = System.nanoTime();
             commandTurretAngle(filteredTargetAngle);
         } else center();
-        leftturret.setPwmEnable();
-        rightturret.setPwmEnable();
     }
 
     /** 主循环先刷新 PP；自动按所在半场选目标。 */
@@ -120,7 +112,7 @@ public class Turret {
             return result;
         }
         double x = pp.getPosX(DistanceUnit.INCH), y = pp.getPosY(DistanceUnit.INCH);
-        if (goal == null) goal = x > Position.MIDDLE ? Position.SHOOT_POSE_2 : Position.SHOOT_POSE_1;
+        if (goal == null) goal = Position.getShootTarget(y);
         return calculateAim(x, y, pp.getHeading(AngleUnit.DEGREES),
                 pp.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES),
                 goal.getX(), goal.getY());

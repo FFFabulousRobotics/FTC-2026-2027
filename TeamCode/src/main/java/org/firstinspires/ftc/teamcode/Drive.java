@@ -23,17 +23,17 @@ public class Drive {
     }
 
     public void update(Gamepad gamepad1) {
-        double forword = -gamepad1.left_stick_y;
-        double strate = gamepad1.left_stick_x;
-        double rotate = gamepad1.right_stick_x;
+        update(-gamepad1.left_stick_y, gamepad1.left_stick_x, gamepad1.right_stick_x, 1.0);
+    }
 
-        double scale = Math.max(1.0,
-                Math.abs(forword) + Math.abs(strate) + Math.abs(rotate));
+    public void update(double forward, double strafe, double rotate, double power) {
+        double scale = power / Math.max(1.0,
+                Math.abs(forward) + Math.abs(strafe) + Math.abs(rotate));
 
-        motor[0].setPower((forword + strate + rotate) / scale);
-        motor[1].setPower((forword - strate - rotate) / scale);
-        motor[2].setPower((forword - strate + rotate) / scale);
-        motor[3].setPower((forword + strate - rotate) / scale);
+        motor[0].setPower((forward + strafe + rotate) * scale);
+        motor[1].setPower((forward - strafe - rotate) * scale);
+        motor[2].setPower((forward - strafe + rotate) * scale);
+        motor[3].setPower((forward + strafe - rotate) * scale);
     }
 
     public void stop() {

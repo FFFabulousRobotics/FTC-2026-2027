@@ -7,19 +7,18 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
-import com.qualcomm.robotcore.hardware.IMU;
 
 import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 import org.firstinspires.ftc.teamcode.Auto.Further.BallTarget;
 import org.firstinspires.ftc.teamcode.Auto.Further.BallTracker;
+import org.firstinspires.ftc.teamcode.Imu;
 
 /**出于人道主义精神，我最终决定还是加上一些注释，毕竟我在教程里也写了一些类似的要求，比如加this关键字这些的，我自己不照着做未免有些说不过去
  * 语法部分我相信经过一个月的课程学习，已经能够轻松理解了，因此我仅对一些FTC或者limelight3a专有的变量进行说明*/
 public class Limelight{
     private final Limelight3A limelight;
-    private final IMU imu;
+    private final Imu imu;
     private double tx, ty, ta;//相对于摄像头的水平偏角，垂直偏角，面积占比（这项对于能够精确识别坐标的队伍毫无用处，只是我出于人道主义精神，认为有必要说明存在这样一个变量）
     private Pose3D botPose;//场地位姿，用来表示一个东西在 3D 空间里的 位置 + 朝向，用处同ta
     private boolean hasTarget;//hasTarget指是否识别到要识别的apirltag（具体识别哪些在apiltag本地网站中调整）
@@ -27,14 +26,15 @@ public class Limelight{
     private final List<Integer> tagIds = new ArrayList<>();//这一帧视野里所有的apriltag编号，可能不止一个。只读，别从外面改
 
     public Limelight(OpMode opMode){
+        this(opMode, new Imu());
+        imu.init(opMode.hardwareMap);
+    }
+
+    /** Manual 已初始化 IMU 时传入同一个实例。 */
+    public Limelight(OpMode opMode, Imu imu){
+        this.imu = imu;
         limelight = opMode.hardwareMap.get(Limelight3A.class, "limelight");
         limelight.pipelineSwitch(0);
-        imu = opMode.hardwareMap.get(IMU.class, "imu");
-        imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(
-                /*如果你的 Hub 不是 Logo 朝上、USB 朝前，就要改这两个枚举，如果啥都不写，就会默认是hub平放，usb朝前这样的猎奇位姿*/
-                RevHubOrientationOnRobot.LogoFacingDirection.UP,
-                RevHubOrientationOnRobot.UsbFacingDirection.FORWARD
-        )));
     }
 
     public void start(){
@@ -46,7 +46,7 @@ public class Limelight{
     }
 
     public void update() {
-        limelight.updateRobotOrientation(imu.getRobotYawPitchRollAngles().getYaw());
+        limelight.updateRobotOrientation(getYawDeg());
         LLResult r = limelight.getLatestResult();
         hasTarget = (r != null && r.isValid());
         if (hasTarget) {
@@ -117,7 +117,7 @@ public class Limelight{
     public double getFps()       { return fps; }
 
     /**机器人朝向(度,逆时针为正),已乘上 IMU_YAW_SIGN*/
-    public double getYawDeg()    { return IMU_YAW_SIGN * imu.getRobotYawPitchRollAngles().getYaw(); }
+    public double getYawDeg()    { return IMU_YAW_SIGN * Math.toDegrees(imu.update()); }
 
     /**轮询相机:出了新的一帧返回 true,这一帧的内容用 getBallTargets() 取;没出新帧返回 false。
      * 没出新帧就什么都别做——同一帧处理两遍,跟踪器的帧数会虚高。

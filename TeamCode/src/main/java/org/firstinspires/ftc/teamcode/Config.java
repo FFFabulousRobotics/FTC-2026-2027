@@ -12,10 +12,9 @@ public class Config {
      *
      * Expansion Hub
      * Motor:
-     * 0 flywheel
-     * 1 TRANS
-     * 2 INTAKE
-     * 3
+     * 1 INTAKE
+     * 2 TRANS
+     * 3 flywheel
      *
      * Servo Hub:
      * 0 gate

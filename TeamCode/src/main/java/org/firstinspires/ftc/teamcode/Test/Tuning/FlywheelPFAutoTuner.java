@@ -5,50 +5,45 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
-import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
+import org.firstinspires.ftc.teamcode.Shoot;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
-/** SDK setVelocity 的 P/F 搜索；I=D=0，空载测试，不绑定送球或其他机构。 */
+/** 与 Shoot 共用功率公式，空载搜索 P/F。 */
 @TeleOp(name = "Flywheel PF Auto Tuner", group = "Tuning")
 public class FlywheelPFAutoTuner extends OpMode {
-    static final double OLD_POWER_P = 0.0092, OLD_POWER_F = 0.00020;
-    // Lynx 输出满量程为 32767；仅作等输出尺度的起点，采样/控制实现不同，仍需实测。
-    static final double SEED_P = OLD_POWER_P * 32767, SEED_F = OLD_POWER_F * 32767;
+    static final double SEED_P = 0.0184, SEED_F = 0.00040;
     static final double LEAD_SECONDS = 1.5, PHASE_SECONDS = 1.8;
     static final double TOLERANCE = 40, HOLD_SECONDS = 0.3, TAIL_SECONDS = 0.5;
     private static final double[] TARGETS = {1500, 1800, 1200};
-    private enum State { IDLE, SEARCH, VALIDATE, DONE, FAILED, STOPPED }
+    private enum State { IDLE, SEARCH, VALIDATE, DONE, CANDIDATE, FAILED, STOPPED }
     private final ElapsedTime clock = new ElapsedTime();
     private DcMotorEx flywheel;
-    private PIDFCoefficients original;
     private VoltageSensor battery;
     private State state = State.IDLE;
     private final Deque<Candidate> queue = new ArrayDeque<>();
-    private Candidate current, winner;
-    private Trial baseline, bestAny, bestQualified, latest;
+    private Candidate current;
+    private Trial baseline, best, second, latest;
+    private Finalist finalist, winner;
     private Stats stats;
     private Trial activeTrial;
     private int stage, phase = -1, completed, validations;
-    private boolean validationPassed;
     private double phaseStart, lastSample, runStart, measured, initialVoltage, sampledVoltage, lastVoltageTime;
-    private double validationWorstRms, validationMeanSettling;
     private File auditFile;
     private PrintWriter audit;
     private String status = "空载测试：X 开始；B 立即停止；约 2 分钟";
 
     @Override public void init() {
         flywheel = hardwareMap.get(DcMotorEx.class, "flywheel");
-        original = flywheel.getPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER);
         flywheel.setMotorEnable();
         flywheel.setDirection(DcMotorSimple.Direction.FORWARD);
         flywheel.setPower(0);
-        flywheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        flywheel.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         Iterator<VoltageSensor> sensors = hardwareMap.voltageSensor.iterator();
         if (sensors.hasNext()) battery = sensors.next();
@@ -57,26 +52,26 @@ public class FlywheelPFAutoTuner extends OpMode {
     }
 
     @Override public void loop() {
-        if (gamepad1.b) { finish(State.STOPPED, "B 已停止；恢复测试前 SDK PIDF"); show(); return; }
+        if (gamepad1.b) { finish(State.STOPPED, "B 已停止"); show(); return; }
         if (gamepad1.xWasPressed() && state != State.SEARCH && state != State.VALIDATE) begin();
         if (state != State.SEARCH && state != State.VALIDATE) { show(); return; }
         double now = clock.seconds();
-        if (now - lastSample < 0.01) { show(); return; }
         double dt = now - lastSample;
-        lastSample = now;
         if (dt > 0.25) { finish(State.FAILED, "采样间隔超过 250ms，结果无效；请排除卡顿后重测"); show(); return; }
-        measured = flywheel.getVelocity();
-        if (!Double.isFinite(measured) || measured < -50 || measured > 2200) {
-            finish(State.FAILED, "测速反向/异常或超过 2200 ticks/s，已停止"); show(); return;
-        }
-        if (now - lastVoltageTime >= 0.5) {
-            sampledVoltage = voltage(); lastVoltageTime = now;
+        measured = Math.abs(flywheel.getVelocity());
+        if (!Double.isFinite(measured) || measured > 2200) {
+            finish(State.FAILED, "测速异常或超过 2200 ticks/s，已停止"); show(); return;
         }
         double elapsed = now - phaseStart;
         double target = phase < 0 ? 1000 : TARGETS[phase];
-        flywheel.setVelocity(target);
         if (phase < 0 && elapsed > 0.8 && measured < 50) {
-            finish(State.FAILED, "未读到有效正向转速，检查 flywheel 编码器/电机配置"); show(); return;
+            finish(State.FAILED, "未读到有效转速，检查 flywheel 编码器/电机配置"); show(); return;
+        }
+        flywheel.setPower(Shoot.flywheelPower(target, measured, current.p, current.f));
+        if (dt < 0.01) { show(); return; }
+        lastSample = now;
+        if (now - lastVoltageTime >= 0.5) {
+            sampledVoltage = voltage(); lastVoltageTime = now;
         }
         stats.add(elapsed, dt, target - measured);
         if (elapsed >= (phase < 0 ? LEAD_SECONDS : PHASE_SECONDS)) {
@@ -102,9 +97,10 @@ public class FlywheelPFAutoTuner extends OpMode {
 
     private void begin() {
         closeAudit();
-        queue.clear(); baseline = bestAny = bestQualified = latest = null;
-        stage = completed = validations = 0; validationPassed = true;
-        validationWorstRms = validationMeanSettling = 0;
+        queue.clear();
+        baseline = best = second = latest = null;
+        finalist = winner = null;
+        stage = completed = validations = 0;
         initialVoltage = Double.NaN;
         sampledVoltage = voltage();
         state = State.SEARCH;
@@ -113,9 +109,9 @@ public class FlywheelPFAutoTuner extends OpMode {
             String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
             auditFile = new File(AppUtil.FIRST_FOLDER, "flywheel_pf_trials_" + stamp + ".csv");
             audit = new PrintWriter(new OutputStreamWriter(new FileOutputStream(auditFile), StandardCharsets.UTF_8));
-            audit.println("trial,label,p,f,qualified,score,mean_settling_s,worst_tail_rms,worst_directional_overshoot,lead_rms,voltage");
+            audit.println("trial,label,p,f,qualified,score,mean_settled_only_s,worst_tail_rms,worst_directional_overshoot,lead_rms,voltage,settled_count,rms_1500,rms_1800,rms_1200");
         } catch (IOException e) { finish(State.FAILED, "无法保存实验记录：" + e.getMessage()); return; }
-        queue.add(new Candidate(SEED_P, SEED_F, "去年换算基线"));
+        queue.add(new Candidate(SEED_P, SEED_F, "实测 PF 基线"));
         startNext();
     }
 
@@ -123,9 +119,8 @@ public class FlywheelPFAutoTuner extends OpMode {
         current = queue.removeFirst();
         activeTrial = new Trial(current);
         phase = -1;
-        flywheel.setVelocityPIDFCoefficients(current.p, 0, 0, current.f);
         beginPhase(clock.seconds());
-        status = state == State.VALIDATE ? "优胜参数复测 " + (validations + 1) + "/2" : current.label;
+        status = state == State.VALIDATE ? "前两组复测 " + (validations + 1) + "/4" : current.label;
     }
 
     private void beginPhase(double now) {
@@ -133,93 +128,114 @@ public class FlywheelPFAutoTuner extends OpMode {
         double duration = phase < 0 ? LEAD_SECONDS : PHASE_SECONDS;
         // 最后一段是降速阶跃，统计反向超调（低于目标），不把正常减速当成超调。
         stats = new Stats(duration, phase < 2);
-        flywheel.setVelocity(phase < 0 ? 1000 : TARGETS[phase]);
     }
 
     private void completeTrial() {
         latest = activeTrial;
         latest.complete();
         completed++;
-        audit.printf(Locale.US, "%d,%s,%.9f,%.9f,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%.3f%n",
+        audit.printf(Locale.US, "%d,%s,%.9f,%.9f,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%.3f,%d,%.3f,%.3f,%.3f%n",
                 completed, current.label, current.p, current.f, latest.qualified, latest.score,
-                latest.meanSettling, latest.worstRms, latest.worstOvershoot, latest.leadError, sampledVoltage);
+                latest.meanSettling(), latest.worstRms, latest.worstOvershoot, latest.leadError, sampledVoltage,
+                latest.settled, latest.rms[0], latest.rms[1], latest.rms[2]);
         audit.flush();
         if (audit.checkError()) { finish(State.FAILED, "实验记录写入失败，已停止"); return; }
         if (state == State.VALIDATE) {
             validations++;
-            validationPassed &= latest.qualified;
-            validationWorstRms = Math.max(validationWorstRms, latest.worstRms);
-            validationMeanSettling += latest.meanSettling / 2;
-            if (queue.isEmpty()) {
-                if (!validationPassed) { finish(State.FAILED, "复测未连续通过 2/2；未覆盖上次成功参数"); return; }
+            finalist.addRetest(latest);
+            if (validations == 2) {
+                winner = finalist;
+                queueRetests(second);
+            } else if (validations == 4) {
+                if (finalist.betterThan(winner)) winner = finalist;
+                flywheel.setPower(0);
                 saveWinner();
                 return;
             }
         } else {
             if (baseline == null) baseline = latest;
-            if (bestAny == null || latest.score < bestAny.score) bestAny = latest;
-            if (latest.qualified && (bestQualified == null || latest.score < bestQualified.score)) bestQualified = latest;
+            if (latest.betterThan(best)) {
+                second = best;
+                best = latest;
+            } else if (latest.betterThan(second)) {
+                second = latest;
+            }
             if (queue.isEmpty()) nextStage();
         }
-        if (!queue.isEmpty() && (state == State.SEARCH || state == State.VALIDATE)) startNext();
+        startNext();
     }
 
     private void nextStage() {
-        Candidate pivot = (bestQualified != null ? bestQualified : bestAny).candidate;
+        Candidate pivot = best.candidate;
         switch (stage++) {
             case 0:
-                for (double factor : new double[]{0.25, 0.0625, 0.015625, 0.00390625, 2})
-                    queue.add(new Candidate(SEED_P * factor, SEED_F, "P 粗搜"));
+                for (double f : new double[]{0.00020, 0.00023, 0.00030, 0.00035, 0.00050})
+                    queue.add(new Candidate(SEED_P, f, "F 粗搜"));
                 break;
             case 1:
-                for (double factor : new double[]{0.85, 1.15, 1.5, 2})
-                    queue.add(new Candidate(pivot.p, SEED_F * factor, "F 粗搜"));
+                for (double p : new double[]{0.012, 0.015, 0.021, 0.024})
+                    queue.add(new Candidate(p, pivot.f, "P 粗搜"));
                 break;
             case 2:
-                queue.add(new Candidate(pivot.p * 0.65, pivot.f, "P 精搜-"));
-                queue.add(new Candidate(pivot.p * 1.35, pivot.f, "P 精搜+"));
+                queue.add(new Candidate(pivot.p * 0.9, pivot.f, "P 精搜-"));
+                queue.add(new Candidate(pivot.p * 1.1, pivot.f, "P 精搜+"));
                 queue.add(new Candidate(pivot.p, pivot.f * 0.94, "F 精搜-"));
                 queue.add(new Candidate(pivot.p, pivot.f * 1.06, "F 精搜+"));
                 break;
             default:
-                if (bestQualified == null) { finish(State.FAILED, "本次搜索没有稳定通过的 P/F；已保存所有试验，未宣称调好"); return; }
-                winner = bestQualified.candidate;
                 state = State.VALIDATE;
-                queue.add(new Candidate(winner.p, winner.f, "复测1"));
-                queue.add(new Candidate(winner.p, winner.f, "复测2"));
-                break;
+                queueRetests(best);
         }
     }
 
+    private void queueRetests(Trial trial) {
+        finalist = new Finalist(trial);
+        Candidate c = trial.candidate;
+        queue.add(new Candidate(c.p, c.f, "复测1"));
+        queue.add(new Candidate(c.p, c.f, "复测2"));
+    }
+
     private void saveWinner() {
-        File file = new File(AppUtil.FIRST_FOLDER, "flywheel_pf_autotune.properties");
+        boolean passed = winner.passed();
+        String name = passed ? "flywheel_pf_autotune" : "flywheel_pf_candidate";
+        Candidate c = winner.candidate;
         Properties result = new Properties();
-        result.setProperty("mode", "SDK_PIDF"); result.setProperty("passed", "true");
-        result.setProperty("p", Double.toString(winner.p)); result.setProperty("f", Double.toString(winner.f));
-        result.setProperty("i", "0"); result.setProperty("d", "0");
-        result.setProperty("validation_rms", Double.toString(validationWorstRms));
-        result.setProperty("mean_settling_s", Double.toString(validationMeanSettling));
-        result.setProperty("baseline_mean_settling_s", Double.toString(baseline.meanSettling));
+        result.setProperty("mode", "POWER_PF");
+        result.setProperty("passed", Boolean.toString(passed));
+        result.setProperty("p", Double.toString(c.p));
+        result.setProperty("f", Double.toString(c.f));
+        result.setProperty("retests_passed", Integer.toString(winner.passes));
+        result.setProperty("mean_score", Double.toString(winner.meanScore()));
+        result.setProperty("validation_rms", Double.toString(winner.worstRms));
+        result.setProperty("settled_phases", Integer.toString(winner.settled));
+        result.setProperty("mean_settled_only_s", Double.toString(winner.meanSettling()));
+        result.setProperty("baseline_score", Double.toString(baseline.score));
         result.setProperty("baseline_passed", Boolean.toString(baseline.qualified));
         result.setProperty("tested_targets_ticks_s", "1500,1800,1200");
         result.setProperty("date", new Date().toString());
-        File temporary = new File(AppUtil.FIRST_FOLDER, "flywheel_pf_autotune.properties.tmp");
+        File file = new File(AppUtil.FIRST_FOLDER, name + ".properties");
+        File temporary = new File(AppUtil.FIRST_FOLDER, name + ".properties.tmp");
         try {
             try (Writer out = new OutputStreamWriter(new FileOutputStream(temporary), StandardCharsets.UTF_8)) {
-                result.store(out, "SDK velocity PIDF: I=D=0; validated twice without feeding balls");
+                result.store(out, "Shoot power PF, no load, see passed for validation status");
             }
             if (!temporary.renameTo(file)) throw new IOException("无法替换结果文件");
             try (PrintWriter out = new PrintWriter(new OutputStreamWriter(
-                    new FileOutputStream(new File(AppUtil.FIRST_FOLDER, "flywheel_pf_autotune.txt")), StandardCharsets.UTF_8))) {
-                out.printf(Locale.US, "flywheel.setVelocityPIDFCoefficients(%.9f, 0, 0, %.9f);%n", winner.p, winner.f);
-                out.printf(Locale.US, "验证通过 2/2；最差稳态 RMS %.3f ticks/s；平均稳定时间 %.3f s%n", validationWorstRms, validationMeanSettling);
-                out.printf(Locale.US, "去年换算基线：平均稳定时间 %.3f s；基线合格 %s%n", baseline.meanSettling, baseline.qualified);
-                out.println("空载阶跃结果；需要再装球验证恢复速度。未自动修改 Shoot.java。");
+                    new FileOutputStream(new File(AppUtil.FIRST_FOLDER, name + ".txt")), StandardCharsets.UTF_8))) {
+                out.println(passed ? "两轮复测通过" : "仅供参考，未通过两轮复测，不覆盖已验收参数");
+                out.printf(Locale.US, "public static double P = %.10f;%npublic static double F = %.10f;%n", c.p, c.f);
+                out.printf(Locale.US, "复测通过 %d/2，最差尾窗 RMS %.2f ticks/s，达稳 %d/6，达稳档平均耗时 %s%n",
+                        winner.passes, winner.worstRms, winner.settled, timeText(winner.meanSettling()));
+                out.printf(Locale.US, "三次平均评分 %.3f，基线首测 %.3f，越低越好%n", winner.meanScore(), baseline.score);
+                if (out.checkError()) throw new IOException("结果文本写入失败");
             }
-            String comparison = !baseline.qualified ? "基线未通过稳定验收"
-                    : validationMeanSettling < baseline.meanSettling ? "平均稳定时间优于基线" : "稳定通过，但未证实比基线更快";
-            finish(State.DONE, "复测 2/2 通过并保存；" + comparison);
+            finish(passed ? State.DONE : State.CANDIDATE,
+                    (passed ? "复测通过，" : "未通过验收，仅供参考，") + "见 FIRST/" + name + ".txt");
         } catch (IOException e) { finish(State.FAILED, "结果保存失败：" + e.getMessage()); }
+    }
+
+    private static String timeText(double seconds) {
+        return Double.isFinite(seconds) ? String.format(Locale.US, "%.3f s", seconds) : "未达稳";
     }
 
     private double voltage() {
@@ -228,41 +244,41 @@ public class FlywheelPFAutoTuner extends OpMode {
     }
     private void finish(State end, String message) {
         state = end; status = message; queue.clear();
-        if (flywheel != null) {
-            flywheel.setVelocity(0); flywheel.setPower(0);
-            if (original != null) flywheel.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, original);
-        }
+        if (flywheel != null) flywheel.setPower(0);
         closeAudit();
     }
     private void closeAudit() { if (audit != null) { audit.close(); audit = null; } }
-    @Override public void stop() { finish(State.STOPPED, "已停止，恢复原 SDK PIDF；已保存结果仍保留"); }
+    @Override public void stop() { finish(State.STOPPED, "已停止，已保存结果仍保留"); }
 
     private void show() {
-        telemetry.addLine("只连接 flywheel；不送球。X 开始/重测，B 立即停止");
-        telemetry.addLine("1000 预备 → 1500 → 1800 → 1200；P/F 搜索后复测两轮，I=D=0");
-        telemetry.addLine("验收：尾窗 RMS≤40，连续 0.3s 误差≤40，方向超调≤180；1000 预稳误差≤80");
-        telemetry.addData("State / trials", "%s / %d/16", state, completed);
-        telemetry.addData("SDK seed P / F", "%.6f / %.6f", SEED_P, SEED_F);
-        if (current != null) telemetry.addData("Candidate P / F", "%.6f / %.6f", current.p, current.f);
-        telemetry.addData("Target / measured", "%.0f / %.1f", phase < 0 ? 1000 : TARGETS[Math.min(phase, TARGETS.length-1)], measured);
+        telemetry.addData("State / trials", "%s / %d/18", state, completed);
+        telemetry.addLine(status);
+        if (state == State.DONE || state == State.CANDIDATE) {
+            telemetry.addData("Best P / F", "%.10f / %.10f", winner.candidate.p, winner.candidate.f);
+            telemetry.addData("复测通过 / 达稳档数", "%d/2 / %d/6", winner.passes, winner.settled);
+            telemetry.addData("达稳档平均耗时", timeText(winner.meanSettling()));
+            telemetry.addData("复测最差 RMS (1500 / 1800 / 1200)", "%.1f / %.1f / %.1f",
+                    winner.rms[0], winner.rms[1], winner.rms[2]);
+            telemetry.addData("三次平均分 / 基线首测分（越低越好）", "%.3f / %.3f", winner.meanScore(), baseline.score);
+        } else {
+            telemetry.addLine("空载，X 开始/重测，B 停止。1000 预热 → 1500 → 1800 → 1200");
+            telemetry.addLine("14 组搜索，前两组各复测两次。尾窗 RMS ≤40，连续 0.3s 误差 ≤40，超调 ≤180");
+            if (current != null) telemetry.addData("Candidate P / F", "%.10f / %.10f", current.p, current.f);
+            telemetry.addData("Target / measured", "%.0f / %.1f", phase < 0 ? 1000 : TARGETS[Math.min(phase, TARGETS.length-1)], measured);
+            if (best != null) telemetry.addData("初测最佳 P / F", "%.10f / %.10f", best.candidate.p, best.candidate.f);
+            if (latest != null) telemetry.addData("上轮评分 / 达稳档数 / 最差 RMS", "%.2f / %d/3 / %.1f",
+                    latest.score, latest.settled, latest.worstRms);
+        }
         telemetry.addData("Elapsed (s)", state == State.IDLE ? 0 : clock.seconds() - runStart);
         telemetry.addData("Voltage", sampledVoltage);
-        if (baseline != null) telemetry.addData("Baseline settle / RMS / passed", "%.3fs / %.2f / %s", baseline.meanSettling, baseline.worstRms, baseline.qualified);
-        if (latest != null) {
-            telemetry.addData("Latest settle / RMS / passed", "%.3fs / %.2f / %s", latest.meanSettling, latest.worstRms, latest.qualified);
-            telemetry.addData("Lead RMS / passed / overshoot", "%.1f / %s / %.1f", latest.leadError, latest.leadQualified, latest.worstOvershoot);
-        }
-        if (bestQualified != null) telemetry.addData("Best P / F", "%.8f / %.8f", bestQualified.candidate.p, bestQualified.candidate.f);
-        telemetry.addLine(status);
         telemetry.addData("Trial CSV", auditFile);
-        if (state == State.DONE) telemetry.addLine("结果：FIRST/flywheel_pf_autotune.txt；飞轮与背板曲线拟合自动读取 .properties");
         telemetry.update();
     }
 
     static final class Candidate {
         final double p, f; final String label;
         Candidate(double p, double f, String label) {
-            if (!Double.isFinite(p) || !Double.isFinite(f) || p < 0 || p > 2000 || f <= 0 || f > 100)
+            if (!Double.isFinite(p) || !Double.isFinite(f) || p < 0 || p > 0.03 || f <= 0 || f > 0.001)
                 throw new IllegalArgumentException("P/F 超出搜索范围");
             this.p = p; this.f = f; this.label = label;
         }
@@ -283,9 +299,10 @@ public class FlywheelPFAutoTuner extends OpMode {
         PhaseResult result() {
             boolean settled = elapsed - lastOutside >= HOLD_SECONDS && rms() <= TOLERANCE
                     && tailWeight >= TAIL_SECONDS - 0.03;
-            double settling = settled ? lastOutside : duration + 1;
-            double score = settling + 2*rms()/TOLERANCE + 0.4*iae/(TOLERANCE*duration) + overshoot/180;
-            return new PhaseResult(score, settling, rms(), overshoot, settled && overshoot <= 180);
+            // 未达稳时只在评分中惩罚，不能把惩罚值当成实测时间。
+            double timeCost = settled ? lastOutside : duration + 1;
+            double score = timeCost + 2*rms()/TOLERANCE + 0.4*iae/(TOLERANCE*duration) + overshoot/180;
+            return new PhaseResult(score, settled ? lastOutside : Double.NaN, rms(), overshoot, settled && overshoot <= 180);
         }
     }
     static final class PhaseResult {
@@ -296,18 +313,60 @@ public class FlywheelPFAutoTuner extends OpMode {
     }
     static final class Trial {
         final Candidate candidate;
-        double score, meanSettling, worstRms, worstOvershoot, leadError;
+        final double[] rms = new double[TARGETS.length];
+        double score, settlingSum, worstRms, worstOvershoot, leadError;
+        int count, settled;
         boolean qualified = true, leadQualified;
         Trial(Candidate candidate) { this.candidate = candidate; }
         void include(PhaseResult p) {
-            score += p.score; meanSettling += p.settling / TARGETS.length;
-            worstRms = Math.max(worstRms, p.rms); worstOvershoot = Math.max(worstOvershoot, p.overshoot);
+            score += p.score;
+            rms[count++] = p.rms;
+            if (Double.isFinite(p.settling)) {
+                settlingSum += p.settling;
+                settled++;
+            }
+            worstRms = Math.max(worstRms, p.rms);
+            worstOvershoot = Math.max(worstOvershoot, p.overshoot);
             qualified &= p.qualified;
         }
+        double meanSettling() { return settled == 0 ? Double.NaN : settlingSum / settled; }
         void complete() {
             if (!qualified) score += 30;
             score += leadError / TOLERANCE;
             qualified &= Double.isFinite(score) && Double.isFinite(worstRms);
+        }
+        boolean betterThan(Trial other) {
+            if (other == null) return true;
+            return qualified != other.qualified ? qualified : score < other.score;
+        }
+    }
+
+    static final class Finalist {
+        final Candidate candidate;
+        final double[] rms = new double[TARGETS.length];
+        double scoreSum, settlingSum, worstRms;
+        int passes, settled;
+
+        Finalist(Trial first) {
+            candidate = first.candidate;
+            scoreSum = first.score;
+        }
+
+        void addRetest(Trial trial) {
+            scoreSum += trial.score;
+            if (trial.qualified) passes++;
+            settled += trial.settled;
+            settlingSum += trial.settlingSum;
+            worstRms = Math.max(worstRms, trial.worstRms);
+            for (int i = 0; i < rms.length; i++) rms[i] = Math.max(rms[i], trial.rms[i]);
+        }
+
+        boolean passed() { return passes == 2; }
+        double meanScore() { return scoreSum / 3; }
+        double meanSettling() { return settled == 0 ? Double.NaN : settlingSum / settled; }
+        boolean betterThan(Finalist other) {
+            if (passed() != other.passed()) return passed();
+            return meanScore() < other.meanScore();
         }
     }
 }

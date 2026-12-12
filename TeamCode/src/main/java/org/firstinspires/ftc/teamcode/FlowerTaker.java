@@ -8,9 +8,10 @@ public class FlowerTaker {
     private Servo flowerTaker;
     private ElapsedTime timer = new ElapsedTime();
 
-    private double OFF_POSITION = 0.5;
-    private double ON_POSITION = 0.2;
-    private double VIBRATE_POSITION = 0.22;
+    private double OFF_POSITION = 0.6;
+    private double ON_POSITION = 0.25;
+    private double VIBRATE_POSITION = 0.28;
+    private double VIBRATE_TIME = 0.4;
     private boolean TAKER_STATE = false;
     private boolean VIBRATE = false;
 
@@ -33,7 +34,7 @@ public class FlowerTaker {
     }
 
     public void update() {
-        if(TAKER_STATE && timer.seconds() >= 0.4) {//need tuning
+        if(TAKER_STATE && timer.seconds() >= VIBRATE_TIME) {//need tuning
             VIBRATE = !VIBRATE;
             flowerTaker.setPosition(VIBRATE ? VIBRATE_POSITION : ON_POSITION);
             timer.reset();

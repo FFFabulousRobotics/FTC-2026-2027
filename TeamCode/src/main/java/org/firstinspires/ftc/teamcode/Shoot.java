@@ -4,6 +4,7 @@ import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.geometry.Pose;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.Range;
 
@@ -12,8 +13,10 @@ import org.firstinspires.ftc.teamcode.Auto.Position;
 
 @Configurable
 public class Shoot {
+    public static double P = 0.0184;
+    public static double F = 0.00040;
     public static double distance;
-    private double targetVelocity, currentVelocity;
+    private double targetVelocity;
 
     private final Pinpoint pinpoint = new Pinpoint();
     private DcMotorEx flywheel;
@@ -31,29 +34,17 @@ public class Shoot {
     public void init(HardwareMap hardwareMap) {
         flywheel = hardwareMap.get(DcMotorEx.class, "flywheel");
         flywheel.setMotorEnable();
-        flywheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        flywheel.setVelocityPIDFCoefficients(0.0092, 0, 0, 0.0002);//extend from last year
         flywheel.setPower(0.0);
+        flywheel.setDirection(DcMotorSimple.Direction.FORWARD);
+        flywheel.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
     }
 
     public static double distance() {
-        double CurrentX = Pinpoint.pp.getPosX(DistanceUnit.INCH);
-        double CurrentY = Pinpoint.pp.getPosY(DistanceUnit.INCH);
-        double TargetX, TargetY;
-        if(CurrentX > Position.MIDDLE) {
-            TargetX = Position.SHOOT_POSE_2.getX();
-            TargetY = Position.SHOOT_POSE_2.getY();
-        }
-        else {
-            TargetX = Position.SHOOT_POSE_1.getX();
-            TargetY = Position.SHOOT_POSE_1.getY();
-        }
-
-        double ErrorX = CurrentX - TargetX;
-        double ErrorY = CurrentY - TargetY;
-
-        distance = Math.sqrt(Math.pow(ErrorX, 2) + Math.pow(ErrorY, 2));
+        double x = Pinpoint.pp.getPosX(DistanceUnit.INCH);
+        double y = Pinpoint.pp.getPosY(DistanceUnit.INCH);
+        Pose goal = Position.getShootTarget(y);
+        distance = Math.hypot(goal.getX() - x, goal.getY() - y);
         return distance;
     }
 
@@ -64,9 +55,7 @@ public class Shoot {
             double x = Pinpoint.pp.getPosX(DistanceUnit.INCH);
             double y = Pinpoint.pp.getPosY(DistanceUnit.INCH);
 
-            Pose goal = x > Position.MIDDLE
-                    ? Position.SHOOT_POSE_2
-                    : Position.SHOOT_POSE_1;
+            Pose goal = Position.getShootTarget(y);
 
             double dx = goal.getX() - x;
             double dy = goal.getY() - y;
@@ -85,19 +74,28 @@ public class Shoot {
                     leadY *= scale;
                 }
 
-                ShootDistance = Math.hypot(goal.getX() - x -leadX, goal.getY() - y - leadY);
+                ShootDistance = Math.hypot(dx - leadX, dy - leadY);
             }
 
         }
 
         targetVelocity = Range.clip(ShootDistance, 0, 1900);//need tuning
-        flywheel.setVelocity(targetVelocity);
+    }
+
+    public static double flywheelPower(double target, double measured, double p, double f) {
+        return Range.clip(f * target + p * (target - measured), 0.0, 1.0);
     }
 
     public double update() {
         distance();
         velocity();
-        currentVelocity = flywheel.getVelocity();
+        return updateFixed(targetVelocity);
+    }
+
+    public double updateFixed(double ticksPerSecond) {
+        targetVelocity = ticksPerSecond;
+        double currentVelocity = Math.abs(flywheel.getVelocity());
+        flywheel.setPower(flywheelPower(targetVelocity, currentVelocity, P, F));
         return currentVelocity;
     }
 
