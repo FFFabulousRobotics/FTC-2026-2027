@@ -15,8 +15,8 @@ import org.firstinspires.ftc.teamcode.Pinpoint;
 public class Constants {
     // 按 AutoTuningCourse.md 的编号替换数字。未测项保留原值。
     public static MecanumConstants mecanumConstants = new MecanumConstants()
-            .xVelocity(81.34056)  // [1] Forward Velocity，in/s
-            .yVelocity(65.43028)  // [2] Strafe Velocity，in/s
+            .xVelocity(66.13978)  // [1] Forward Velocity，in/s
+            .yVelocity(51.85324)  // [2] Strafe Velocity，in/s
             .leftFrontMotorName("lf").leftRearMotorName("lb")
             .rightFrontMotorName("rf").rightRearMotorName("rb")
             .leftFrontMotorDirection(DcMotorSimple.Direction.REVERSE)
@@ -25,8 +25,8 @@ public class Constants {
             .rightRearMotorDirection(DcMotorSimple.Direction.REVERSE);
 
     public static FollowerConstants followerConstants = new FollowerConstants()
-            .forwardZeroPowerAcceleration(-41.278)  // [3] 前进，in/s²，负数
-            .lateralZeroPowerAcceleration(-59.7819) // [4] 横移，in/s²，负数
+            .forwardZeroPowerAcceleration(-43.36071)  // [3] 前进，in/s²，负数
+            .lateralZeroPowerAcceleration(-77.79216) // [4] 横移，in/s²，负数
             .mass(14.9)                            // [5] 含电池整车质量，kg
             // [6] Translational Tuner，P、I、D、F
             .translationalPIDFCoefficients(new PIDFCoefficients(0.1, 0, 0, 0))
