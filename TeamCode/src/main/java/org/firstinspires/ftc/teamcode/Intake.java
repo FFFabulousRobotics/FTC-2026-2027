@@ -19,6 +19,11 @@ public class Intake {
         trans.setPower(1.0);
     }
 
+    public void intakeOnly() {
+        intake.setPower(MAX_POWER);
+        trans.setPower(0.0);
+    }
+
     public void feed() {
         intake.setPower(MAX_POWER);
         trans.setPower(1.0);

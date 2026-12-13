@@ -1,27 +1,33 @@
 package org.firstinspires.ftc.teamcode.Auto.Formal;
 
+import com.pedropathing.follower.Follower;
+import com.pedropathing.ftc.localization.localizers.PinpointLocalizer;
+import com.pedropathing.geometry.BezierCurve;
+import com.pedropathing.geometry.BezierLine;
 import com.pedropathing.geometry.Pose;
+import com.pedropathing.paths.HeadingInterpolator;
+import com.pedropathing.paths.PathBuilder;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.teamcode.Auto.GoToPosition;
 import org.firstinspires.ftc.teamcode.Auto.Position;
 import org.firstinspires.ftc.teamcode.Auto.TimeConstants;
 import org.firstinspires.ftc.teamcode.Board;
 import org.firstinspires.ftc.teamcode.FlowerTaker;
 import org.firstinspires.ftc.teamcode.Gate;
 import org.firstinspires.ftc.teamcode.Intake;
+import org.firstinspires.ftc.teamcode.Pinpoint;
 import org.firstinspires.ftc.teamcode.Shoot;
 import org.firstinspires.ftc.teamcode.Turret;
+import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 
 @Autonomous(name = "NewBeeAuto", group = "Auto")
 public class NewBeeAuto extends OpMode {
-    private enum State {
-        WAIT_PP, AIM, SHOOT, TO_PRE, PRE, INTAKING, COLLECT, RETREAT, TO_SHOOT, PARK, DONE, FAILED
-    }
+    private enum State { WARMUP, SHOOT_PRE, SHOOT, TO_PRE, PRE, INTAKING, COLLECT, TO_SHOOT, PARK, DONE }
 
-    protected final GoToPosition go = new GoToPosition();
+    protected Follower follower;
+    private Pose lastPose;
     private final Shoot shoot = new Shoot();
     private final Turret turret = new Turret();
     private final Board board = new Board();
@@ -29,9 +35,7 @@ public class NewBeeAuto extends OpMode {
     private final FlowerTaker flowerTaker = new FlowerTaker();
     private final Gate gate = new Gate();
     private final ElapsedTime timer = new ElapsedTime();
-    private final ElapsedTime stable = new ElapsedTime();
 
-    private static final Pose HIVE_EXIT = new Pose(32, 110, Math.toRadians(-90));
     private static final Pose TURN_1 = new Pose(58, 109);
     private static final Pose TURN_2 = new Pose(47.17, 109);
     private static final double TURN_POWER = 0.45;
@@ -40,8 +44,6 @@ public class NewBeeAuto extends OpMode {
     private int shots;
     private Pose pre, taking;
     private boolean useFlowerTaker;
-    private double velocity;
-    private String error;
     private final boolean pathOnly;
 
     public NewBeeAuto() {
@@ -54,8 +56,12 @@ public class NewBeeAuto extends OpMode {
 
     @Override
     public void init() {
-        go.init(hardwareMap);
+        lastPose = null;
+        follower = Constants.createFollower(hardwareMap);
+        follower.setStartingPose(Position.START_POSE_1);
         if (!pathOnly) {
+            // 发射机构读取 Follower 本轮更新的同一个 Pinpoint。
+            Pinpoint.pp = ((PinpointLocalizer) follower.getPoseTracker().getLocalizer()).getPinpoint();
             gate.init(hardwareMap);
             intake.init(hardwareMap);
             flowerTaker.init(hardwareMap);
@@ -65,85 +71,46 @@ public class NewBeeAuto extends OpMode {
             turret.init(hardwareMap);
         }
         shots = 0;
-        error = null;
-        enter(State.WAIT_PP);
-    }
-
-    @Override
-    public void init_loop() {
-        boolean ready = go.prepare(Position.START_POSE_1);
-        Pose start = Position.START_POSE_1;
-        telemetry.addData("START1", "%.2f / %.2f / %.1f°",
-                start.getX(), start.getY(), Math.toDegrees(start.getHeading()));
-        telemetry.addData("Pinpoint", ready ? "就绪" : "校准中，保持静止");
-        if (pathOnly) telemetry.addLine("仅跑双花路径，所有机构不启用");
+        telemetry.addLine(pathOnly ? "START1 · 仅跑双花路径" : "START1 · 预装球起步");
         telemetry.update();
     }
 
     @Override
     public void start() {
-        enter(State.WAIT_PP);
+        // START1 与 SHOOT1 重合。
+        enter(pathOnly ? State.SHOOT_PRE : State.WARMUP);
     }
 
     private void enter(State next) {
         state = next;
         timer.reset();
-        if (next == State.AIM) stable.reset();
     }
 
     @Override
     public void loop() {
-        if (state == State.WAIT_PP) {
-            // START1 与 SHOOT1 重合，测试时直接计时停留。
-            if (go.prepare(Position.START_POSE_1)) enter(pathOnly ? State.SHOOT : State.AIM);
-            else if (timer.seconds() >= TimeConstants.READY_TIMEOUT) fail("起点定位超时");
-        } else if (state != State.DONE && state != State.FAILED) {
-            if (!go.update()) fail("定位异常");
-            else if (state == State.PARK) {
-                if (go.arrived()) {
-                    go.stop();
-                    enter(State.DONE);
-                } else if (timer.seconds() >= TimeConstants.MOVE_TIMEOUT) fail("停车超时");
-            } else updateAuto();
-        }
-
-        Pose pose = go.getPose();
-        telemetry.addData("State", "%s   %d/%d", state, shots, totalShots());
-        if (error != null) telemetry.addData("Error", error);
-        telemetry.addData("X / Y / Heading", "%.2f / %.2f / %.1f°",
-                pose.getX(), pose.getY(), Math.toDegrees(pose.getHeading()));
-        if (!pathOnly && state != State.PARK && state != State.DONE && state != State.FAILED) {
+        follower.update();
+        lastPose = follower.getPose();
+        double dt = timer.seconds();
+        if (!pathOnly && state != State.PARK && state != State.DONE) {
+            double velocity = shoot.update();
+            board.update(state == State.SHOOT ? dt : 0.0);
+            flowerTaker.update();
+            turret.update();
             telemetry.addData("Target / Current", "%.0f / %.0f", shoot.getTargetVelocity(), velocity);
         }
-        telemetry.update();
-    }
 
-    private void updateAuto() {
-        Turret.AimResult aim = null;
-        if (!pathOnly) {
-            velocity = shoot.update();
-            board.update();
-            flowerTaker.update();
-            aim = turret.update();
-        }
-        double dt = timer.seconds();
         switch (state) {
-            case AIM:
-                boolean atShoot = shots == 0 ? go.near(Position.SHOOT_1) : go.arrived();
-                boolean ready = atShoot && aim != null && aim.hasTarget && Math.abs(aim.aimErrorDeg) <= 3
-                        && shoot.getTargetVelocity() > 0 && velocity > 0
-                        && Math.abs(velocity - shoot.getTargetVelocity()) <= 40;
-                if (!ready) {
-                    stable.reset();
-                } else if (stable.seconds() >= TimeConstants.SHOOT_STABLE) {
-                    intake.stop();
-                    gate.open();
-                    enter(State.SHOOT);
-                    break;
-                }
-                if (dt >= TimeConstants.READY_TIMEOUT) fail("发射未就绪");
+            case WARMUP:
+                // 上方仍逐轮更新飞轮、背板、云台和定位，预热时保持闸门关闭。
+                telemetry.addData("预热剩余 (s)", "%.1f", Math.max(0, TimeConstants.FLYWHEEL_WARMUP - dt));
+                if (dt >= TimeConstants.FLYWHEEL_WARMUP) enter(State.SHOOT_PRE);
                 break;
-
+            case SHOOT_PRE:
+                if (dt >= TimeConstants.SHOOT_PRE_WAIT) {
+                    if (!pathOnly) gate.open();
+                    enter(State.SHOOT);
+                }
+                break;
             case SHOOT:
                 if (dt >= TimeConstants.SHOOT_WAIT) {
                     if (!pathOnly) {
@@ -163,9 +130,8 @@ public class NewBeeAuto extends OpMode {
                     intake.feed();
                 }
                 break;
-
             case TO_PRE:
-                if (go.arrived()) {
+                if (!follower.isBusy()) {
                     if (!pathOnly) {
                         if (useFlowerTaker) flowerTaker.opentheTaker();
                         intake.intake();
@@ -173,45 +139,50 @@ public class NewBeeAuto extends OpMode {
                     enter(State.PRE);
                 }
                 break;
-
             case PRE:
                 if (dt >= TimeConstants.INTAKE_PRE_WAIT) {
-                    go.from(pre).lineTo(taking).follow(INTAKE_POWER);
+                    follower.followPath(follower.pathBuilder()
+                            .addPath(new BezierLine(pre, taking))
+                            .setConstantHeadingInterpolation(pre.getHeading())
+                            .build(), INTAKE_POWER, false);
                     enter(State.INTAKING);
                 }
                 break;
-
             case INTAKING:
-                // 到吸取点后撤掉底盘动力，避免持续前推。
-                if (go.near(taking, 0.5)) {
-                    go.stop();
-                    enter(State.COLLECT);
-                }
+                if (!follower.isBusy()) enter(State.COLLECT);
                 break;
-
             case COLLECT:
                 if (dt >= TimeConstants.INTAKE_WAIT) {
                     if (!pathOnly) {
                         if (useFlowerTaker) flowerTaker.closetheTaker();
                         intake.stop();
                     }
-                    go.from(taking).lineTo(pre).follow(0.45);
-                    enter(State.RETREAT);
-                }
-                break;
-
-            case RETREAT:
-                if (go.arrived()) {
-                    toShoot(shots);
+                    // Visualizer 的直线离花段和后续曲线合成同一条返程路径。
+                    PathBuilder path = follower.pathBuilder()
+                            .addPath(new BezierLine(taking, pre))
+                            .setConstantHeadingInterpolation(pre.getHeading());
+                    toShoot(shots, path);
                     enter(State.TO_SHOOT);
                 }
                 break;
-
             case TO_SHOOT:
-                if (go.arrived()) enter(pathOnly ? State.SHOOT : State.AIM);
+                if (!follower.isBusy()) enter(State.SHOOT_PRE);
+                break;
+            case PARK:
+                if (!follower.isBusy()) enter(State.DONE);
+                break;
+            case DONE:
                 break;
         }
-        if (timer.seconds() >= TimeConstants.MOVE_TIMEOUT) fail("路径超时");
+
+        reportPath();
+        telemetry.update();
+    }
+
+    protected void reportPath() {
+        telemetry.addData("State", "%s   %d/%d", state, shots, totalShots());
+        telemetry.addData("X / Y / Heading", "%.2f / %.2f / %.1f°",
+                lastPose.getX(), lastPose.getY(), Math.toDegrees(lastPose.getHeading()));
     }
 
     protected int totalShots() {
@@ -227,41 +198,50 @@ public class NewBeeAuto extends OpMode {
     protected void toPickup(int shots) {
         if (shots == 1) {
             setPickup(Position.FLOWER_1_PRED, Position.FLOWER_1_INTAKING, true);
-            go.from(Position.SHOOT_1).lineTo(pre).follow(0.7);
+            follower.followPath(follower.pathBuilder()
+                    .addPath(new BezierLine(Position.SHOOT_1, pre))
+                    .setLinearHeadingInterpolation(Position.SHOOT_1.getHeading(), pre.getHeading())
+                    .build(), 0.7, true);
         } else {
             setPickup(Position.FLOWER_2_PRED, Position.FLOWER_2_INTAKING, true);
-            go.from(Position.SHOOT_2).curveTo(TURN_1, TURN_2, pre).follow(TURN_POWER);
+            follower.followPath(follower.pathBuilder()
+                    .addPath(new BezierCurve(Position.SHOOT_2, TURN_1, TURN_2, pre))
+                    .setHeadingInterpolation(HeadingInterpolator.reversedLinear(
+                            Position.SHOOT_2.getHeading(), pre.getHeading()))
+                    .build(), TURN_POWER, true);
         }
     }
 
-    protected void toShoot(int shots) {
+    protected void toShoot(int shots, PathBuilder path) {
         if (shots == 1) {
-            go.from(pre).curveTo(new Pose(33, 47.17), new Pose(14, 110), HIVE_EXIT)
-                    .curveTo(new Pose(52, 110), new Pose(60, 113), Position.SHOOT_2)
-                    .follow(0.75);
+            path.addPath(new BezierCurve(pre, new Pose(33, 47.17), new Pose(14, 110), Position.HIVE_EXIT))
+                    .setLinearHeadingInterpolation(pre.getHeading(), Position.HIVE_EXIT.getHeading())
+                    .addParametricCallback(0, () -> follower.setMaxPower(0.75))
+                    .addPath(new BezierCurve(Position.HIVE_EXIT, new Pose(52, 110), new Pose(60, 113), Position.SHOOT_2))
+                    .setConstantHeadingInterpolation(Position.SHOOT_2.getHeading());
         } else {
-            go.from(pre).curveTo(TURN_2, TURN_1, Position.SHOOT_2).follow(TURN_POWER);
+            path.addPath(new BezierCurve(pre, TURN_2, TURN_1, Position.SHOOT_2))
+                    .setLinearHeadingInterpolation(pre.getHeading(), Position.SHOOT_2.getHeading());
         }
+        follower.followPath(path.build(), TURN_POWER, true);
     }
 
     protected void toPark() {
-        go.from(Position.SHOOT_2).curveTo(new Pose(60, 110), new Pose(39, 106.13), Position.PARK)
-                .follow(0.7);
-    }
-
-    private void fail(String reason) {
-        error = state + " " + reason;
-        stop();
-        enter(State.FAILED);
+        follower.followPath(follower.pathBuilder()
+                .addPath(new BezierCurve(Position.SHOOT_2, new Pose(60, 110), new Pose(39, 106.13), Position.PARK))
+                .setLinearHeadingInterpolation(Position.SHOOT_2.getHeading(), Position.PARK.getHeading())
+                .build(), 0.7, false);
     }
 
     @Override
     public void stop() {
-        go.stop();
+        follower.breakFollowing();
+        Pinpoint.recordAutoPose(lastPose);
         if (pathOnly) return;
         shoot.stop();
         intake.stop();
         gate.close();
+        board.restore();
         flowerTaker.closetheTaker();
     }
 }

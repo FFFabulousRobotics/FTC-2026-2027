@@ -125,7 +125,7 @@
 | `holdPointTranslationalScaling` | 0.45 | 到点后慢慢滑偏，加 0.05。原地来回挪，减 0.05 |
 | `holdPointHeadingScaling` | 0.35 | 保持时车头偏，加 0.05。保持时左右摇，减 0.05 |
 
-每次只改一项。若车在到点之前就冲过头，先查 [3]、[4]、[8]、[11]。取花到位后代码会执行 `go.stop()`，这段滑移不能通过保持倍率修正。
+每次只改一项。若车在到点之前就冲过头，先查 [3]、[4]、[8]、[11]。吸取段调用 `followPath` 时将末端保持设为 `false`，这段滑移不能通过保持倍率修正。
 
 ### [11] PathConstraints 四个数字
 
@@ -136,11 +136,11 @@
 | 1 · `tValueConstraint` | 路径参数 t 达到 0.99 后进入末端判定。曲线的 t 和路程百分比不等价 | 提早切段时试 0.995。始终到不了门槛，先检查定位和路径，必要时小幅降到 0.985 |
 | 2 · `timeoutConstraint` | 进入末端后额外允许纠正 100 ms | 还在收敛就切换时试 150 ms。已稳定却等太久，再逐步缩短。未到末端时改它无效 |
 | 3 · `brakingStrength` | 普通 Drive 计算目标停车速度时的减速度倍率 | 同距离下值越大，允许的目标速度越高。反复冲过头可试 0.9，过早慢下来可试 1.1。固定 PID 复测 |
-| 4 · `brakingStart` | 全局减速时，触发距离的倍率 | 数值增大更早进入减速，减小更晚。Drive Tuner 调用了 `setGlobalDeceleration()`，当前正式 [GoToPosition](../Auto/GoToPosition.java) 沿用默认末段减速，优先保留 1.0 |
+| 4 · `brakingStart` | 全局减速时，触发距离的倍率 | 数值增大更早进入减速，减小更晚。Drive Tuner 调用了 `setGlobalDeceleration()`，当前正式 [NewBeeAuto](../Auto/Formal/NewBeeAuto.java) 沿用默认末段减速，优先保留 1.0 |
 
 **如何判断跑完。** 正常到最后一段末端后，Pedro 在速度、位置、航向三项同时达标，或末端计时超时后结束跟随。四参数写法隐含速度阈值 0.1 in/s、平移阈值 0.1 in、航向阈值 0.007 rad（约 0.4°）、曲线搜索次数 10。若确实需要分别调整，可用八参数构造，顺序为 `t、速度、平移、航向、超时毫秒、制动倍率、搜索次数、开始倍率`。一次只放宽一个反复卡住的阈值，并检查实车偏差。
 
-**本项目还要过第二道判断。** `go.arrived()` 要求 Pedro 已结束忙碌，且距目标 ≤ 1 in、航向差 ≤ 5°。吸取点单独用 `go.near(taking, 0.5)`，允许 0.5 in、5°，到位即停。单段运动超时 8 s 在 [TimeConstants.java](../Auto/TimeConstants.java)，与这里的 100 ms 分开计时。遇到 `FAILED` 先拍下 State、Error、X/Y/Heading，再判断是哪一段出了问题。
+**自动程序如何切段。** 每轮调用 `follower.update()`，运动阶段只在 `!follower.isBusy()` 时推进。程序不再复查距离、航向或计时判错。`Auto Test` 显示 `BUSY/IDLE`、当前路径链的段索引和参数 `t`。停在某段时记录这些读数及 X、Y、Heading，检查实车和场地位置。
 
 ## 六、整车验收与记录
 
@@ -151,11 +151,13 @@
 | Tests → Line | 前后 40 in 往返，开启全部控制 | 两端误差、车头、横漂和停下后的摆动 |
 | Tests → Triangle | 相对起点依次到前 24、右 24，再到前 24、左 24，最后回起点，单位 in | 转角时能否同时走到位和转到位，重复后有无累积偏差 |
 | Tests → Circle | 默认半径 10 in，中心在起点左侧 10 in，车头持续朝向中心 | 弯道外甩、内切、航向滞后 |
-| Autonomous → Test → [Auto Test](../Test/AutoTest.java) | 按 [Position.java](../Auto/Position.java) 摆 START1，车头 90°。INIT 等 Pinpoint 就绪，再 START | 只跑双花路线。左花、前花均应车头贴花外缘，能直退、绕蜂巢、回 SHOOT2、压停车线 |
+| Autonomous → Test → [Auto Test](../Test/AutoTest.java) | 按 [Position.java](../Auto/Position.java) 摆 START1，车头 90°。INIT 设置起点，START 后运行 | 只跑双花路线。两处吸取终点的车头与花朵外缘设计间距均为 1 in，检查直退、绕蜂巢、回 SHOOT2 和停车压线 |
 
-Auto Test 与 [NewBeeAuto](../Auto/Formal/NewBeeAuto.java) 共用路径。发射点停 0.6 s，预备点停 0.1 s，吸取点停 0.3 s。测试跳过所有机构、瞄准和稳速等待，不经过 Garden。实车接近花朵时专门观察有没有惯性前冲。**测试总时间不能直接当正式自动用时。**
+手测坐标时选 **Tuning → Auto Position Tuner**。在 START1 静止初始化，左杆平移、右杆转向，按住 LB 慢行。十字键左右选择对照点，到达实车理想位置后停车按 A。每次都会追加一行到 RC 的 `FIRST/newbee_positions_*.csv`，保留实测与目标值，正式路线不自动改写。X 在 START1 重设坐标，RB 在左上角车头朝右时校准。测 START1 本身时先用 RB 在左上角校准，再开回 START1 记录。
 
-建议验收标准为连续三轮都无碰撞、无超时、无持续摆动，实测普通停点误差不超过 2.54 cm，吸取点不超过 1.27 cm，航向误差不超过 5°。这些是按本项目到点条件给出的校内测试目标，另需实测取球表现。最后重启 RC、重新 INIT，再跑一轮确认参数已保存。
+Auto Test 与 [NewBeeAuto](../Auto/Formal/NewBeeAuto.java) 共用双花路径。正式两版 NewBee 在 START 后先预热飞轮 3 s，Auto Test 跳过预热。发射点停留 0.15 + 0.7 s，预备点停 0.1 s，吸取点停 0.3 s。测试只驱动底盘，不经过 Garden。检查两个预备点到吸取点约 30.2 cm 的直进，观察前冲和离花转弯时的间距。
+
+建议验收标准为连续三轮都无碰撞、无超时、无持续摆动，实测普通停点误差不超过 2.54 cm，吸取点不超过 1.27 cm，航向误差不超过 5°。这些指标仅用于实车验收，程序不会据此阻断路径，另需实测取球表现。最后重启 RC、重新 INIT，再跑一轮确认参数已保存。
 
 | 项目 | 第 1 次 | 第 2 次 | 第 3 次 | 最终写入值 |
 |---|---|---|---|---|
@@ -184,16 +186,16 @@ Auto Test 与 [NewBeeAuto](../Auto/Formal/NewBeeAuto.java) 共用路径。发射
 
 | 所属对象与名称 | 初值 | 用途与复测方式 |
 |---|---|---|
-| `mecanumConstants.maxPower` | 1 | 底盘初始功率上限。跟随时 `followPath` 可以重新指定功率。本项目用 `go.follow(power)` 逐段给值，单段过快先查那一段 |
+| `mecanumConstants.maxPower` | 1 | 底盘初始功率上限。跟随时 `followPath` 可以重新指定功率。本项目用 `follower.followPath(path, power, holdEnd)` 逐段给值，单段过快先查那一段 |
 | `motorCachingThreshold` | 0.01 | 电机功率变化的缓存门槛。小修正不响应时试 0.005，复测 Line 和保持抖动 |
 | `useBrakeModeInTeleOp` | false | Pedro 手动驾驶时的刹车选项。用 Localization Test 比较松杆滑行。显式传入刹车模式的测试及独立 Manual 有自己的设置 |
 | `useVoltageCompensation`、`nominalVoltage`、`staticFrictionCoefficient` | false、12.0 V、0.1 | 不同电量下表现差异大时，先用同一路径对比两块电池。开启后先固定标称电压和摩擦系数，复测速度与 Line。该摩擦系数用于电压补偿，不能代替 PID 的 F |
-| `followerConstants.automaticHoldEnd` | true | 未显式指定时默认保持终点。本项目 `go.follow` 已传 true，`go.stop()` 会结束跟随 |
+| `followerConstants.automaticHoldEnd` | true | 未显式指定时默认保持终点。本项目预备点和返程发射点保持，吸取点与停车点不保持 |
 | `turnHeadingErrorThreshold` | 0.01 rad | 单独转向命令的结束角差。单独转向反复等不到完成才小幅放宽。路径结束看 [11] |
 | `translationalIntegral` | 积分增益 0 | 独立平移积分。长期单侧残差才试，配合 [6]。不要与主 PID 的 I 同时加 |
 | `driveKalmanFilterModelCovariance`、`driveKalmanFilterDataCovariance` | 6、1 | Drive 速度误差滤波。先排除 PP 抖动，保持另一项固定，单项改变约 10%，对比 Error 噪声和刹车滞后 |
 | `BEZIER_CURVE_SEARCH_LIMIT` | 10 | 最近点搜索次数。复杂急弯最近点跳动时小幅增加，对照轨迹和循环速度。另有 [11] 的路径搜索设置 |
-| `stuckVelocity`、`stuckTValueLow`、`stuckTValueHigh`、`stuckTimeout` | 1 in/s、0.1、0.8、500 ms | 路径中段低速时会触发卡停计时。若慢速段误切换，先排查阻挡和定位，再试降低速度阈值或延长时间。保留独立运动超时 |
+| `stuckVelocity`、`stuckTValueLow`、`stuckTValueHigh`、`stuckTimeout` | 1 in/s、0.1、0.8、500 ms | 路径中段低速时会触发卡停计时。若慢速段误切换，先排查阻挡和定位，再试降低速度阈值或延长时间 |
 
 **小误差时切换第二套 PID。** 只有大误差时跟得好、接近目标时总是抖或拉不回，才逐组试。先复制已调好的主系数作为副系数，再微调并测试切换前后。调用下列副系数方法会自动开启对应开关。若要关掉，在设置副系数之后将相应开关设为 false。
 

@@ -9,4 +9,12 @@ public class AutoTest extends NewBeeAuto {
     public AutoTest() {
         super(true);
     }
+
+    @Override
+    protected void reportPath() {
+        super.reportPath();
+        telemetry.addData("Follower", follower.isBusy() ? "BUSY" : "IDLE");
+        telemetry.addData("Path index / t", "%.0f / %.3f",
+                follower.getCurrentPathNumber(), follower.getCurrentTValue());
+    }
 }

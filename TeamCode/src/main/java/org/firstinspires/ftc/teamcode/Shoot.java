@@ -6,13 +6,26 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
-import com.qualcomm.robotcore.util.Range;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.Auto.Position;
 
 @Configurable
 public class Shoot {
+    // 按距离递增排列。每行是一组实测值，背板和飞轮共用同一组距离节点。
+    //    距离 (in)   Board   飞轮 (ticks/s)
+    private static final double[][] SHOT_TABLE = {
+            {20.00,  0.655,  1400},
+            {25.00,  0.705,  1400},
+            {30.00,  0.925,  1500},
+            {40.00,  0.910,  1480},
+            {47.03,  0.930,  1540},
+            {50.00,  0.925,  1520},
+            {68.00,  0.935,  1580}
+    };
+    private static final int BOARD_POSITION = 1;
+    private static final int FLYWHEEL_VELOCITY = 2;
+
     public static double distance;
     private double targetVelocity;
 
@@ -42,6 +55,9 @@ public class Shoot {
         flywheel.setPower(0.0);
         flywheel.setDirection(DcMotorSimple.Direction.REVERSE);
         flywheel.setMode(mode);
+        if (mode == DcMotor.RunMode.RUN_USING_ENCODER) {
+            flywheel.setVelocityPIDFCoefficients(602.9128, 0, 0, 13.1068);
+        }
         flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         return flywheel;
     }
@@ -52,6 +68,25 @@ public class Shoot {
         Pose goal = Position.getShootTarget(y);
         distance = Math.hypot(goal.getX() - x, goal.getY() - y);
         return distance;
+    }
+
+    // 分段线性插值，超出实测范围时沿用最近的端点。
+    private static double interpolate(double inches, int column) {
+        if (!Double.isFinite(inches)) return Double.NaN;
+        if (inches <= SHOT_TABLE[0][0]) return SHOT_TABLE[0][column];
+        for (int i = 1; i < SHOT_TABLE.length; i++) {
+            double[] upper = SHOT_TABLE[i];
+            if (inches <= upper[0]) {
+                double[] lower = SHOT_TABLE[i - 1];
+                double t = (inches - lower[0]) / (upper[0] - lower[0]);
+                return lower[column] + t * (upper[column] - lower[column]);
+            }
+        }
+        return SHOT_TABLE[SHOT_TABLE.length - 1][column];
+    }
+
+    static double boardPositionAt(double inches) {
+        return interpolate(inches, BOARD_POSITION);
     }
 
     private void velocity() {
@@ -85,7 +120,12 @@ public class Shoot {
 
         }
 
-        targetVelocity = Range.clip(ShootDistance, 0, 1900);//need tuning
+        if (!Double.isFinite(ShootDistance)) {
+            targetVelocity = 0;
+            return;
+        }
+
+        targetVelocity = interpolate(ShootDistance, FLYWHEEL_VELOCITY);
     }
 
     public double update() {

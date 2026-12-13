@@ -1,24 +1,23 @@
-package org.firstinspires.ftc.teamcode.Test.Hardware;
+package org.firstinspires.ftc.teamcode.Test.Hardware.ShootTest;
 
 import com.bylazar.configurables.annotations.Configurable;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.DcMotor;
-import com.qualcomm.robotcore.hardware.DcMotorEx;
 
 import org.firstinspires.ftc.teamcode.Intake;
 import org.firstinspires.ftc.teamcode.Shoot;
 
 @Configurable
-@TeleOp(name = "Shoot Power Test", group = "Test")
-public class ShootPowerTest extends OpMode {
-    DcMotorEx flywheel;
+@TeleOp(name = "Shoot Velocity Test", group = "Test")
+public class ShootVelocityTest extends OpMode {
+    private static double TARGET = 1500;
+    private final Shoot shoot = new Shoot();
 
     Intake intake = new Intake();
 
     @Override
     public void init() {
-        flywheel = Shoot.initFlywheel(hardwareMap, DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        shoot.init(hardwareMap);
 
         intake.init(hardwareMap);
     }
@@ -26,15 +25,13 @@ public class ShootPowerTest extends OpMode {
     @Override
     public void loop() {
         intake.feed();
-
-        flywheel.setPower(1.0);
-
-        telemetry.addData("velocity", flywheel.getVelocity());
+        double measuredSpeed = shoot.updateFixed(TARGET);
+        telemetry.addData("Target / actual (ticks/s)", "%.0f / %.1f", TARGET, measuredSpeed);
         telemetry.update();
     }
 
     @Override
     public void stop() {
-        flywheel.setPower(0.0);
+        shoot.stop();
     }
 }

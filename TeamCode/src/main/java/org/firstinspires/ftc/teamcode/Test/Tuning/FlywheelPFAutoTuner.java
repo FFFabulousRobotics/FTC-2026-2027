@@ -4,9 +4,9 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
-import com.qualcomm.robotcore.util.Range;
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.Shoot;
 import java.io.*;
@@ -14,16 +14,21 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
-/** 旧版自算功率 P/F 实验，参数不适用于 SDK setVelocity。 */
+/** 空载测试 SDK 速度闭环，只调 P、F，I 和 D 固定为 0。 */
 @TeleOp(name = "Flywheel PF Auto Tuner", group = "Tuning")
 public class FlywheelPFAutoTuner extends OpMode {
-    static final double SEED_P = 0.0184, SEED_F = 0.00040;
+    // 第一版的功率系数按 Lynx 输出量程换算，仅作为搜索起点。
+    static final double SEED_P = 0.0092 * 32767, SEED_F = 0.00020 * 32767;
+    private static final double WARMUP = 1000;
+    private static final double VOLTAGE_LIMIT = 0.8;
+    private static final int MAX_VOLTAGE_RETRIES = 2;
     static final double LEAD_SECONDS = 1.5, PHASE_SECONDS = 1.8;
     static final double TOLERANCE = 40, HOLD_SECONDS = 0.3, TAIL_SECONDS = 0.5;
     private static final double[] TARGETS = {1500, 1800, 1200};
     private enum State { IDLE, SEARCH, VALIDATE, DONE, CANDIDATE, FAILED, STOPPED }
     private final ElapsedTime clock = new ElapsedTime();
     private DcMotorEx flywheel;
+    private PIDFCoefficients original;
     private VoltageSensor battery;
     private State state = State.IDLE;
     private final Deque<Candidate> queue = new ArrayDeque<>();
@@ -32,14 +37,14 @@ public class FlywheelPFAutoTuner extends OpMode {
     private Finalist finalist, winner;
     private Stats stats;
     private Trial activeTrial;
-    private int stage, phase = -1, completed, validations;
+    private int stage, phase = -1, completed, validations, voltageRetries;
     private double phaseStart, lastSample, runStart, measured, initialVoltage, sampledVoltage, lastVoltageTime;
     private File auditFile;
     private PrintWriter audit;
     private String status = "空载测试：X 开始；B 立即停止；约 2 分钟";
 
     @Override public void init() {
-        flywheel = Shoot.initFlywheel(hardwareMap, DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        flywheel = Shoot.initFlywheel(hardwareMap);
         Iterator<VoltageSensor> sensors = hardwareMap.voltageSensor.iterator();
         if (sensors.hasNext()) battery = sensors.next();
         telemetry.setMsTransmissionInterval(100);
@@ -47,24 +52,24 @@ public class FlywheelPFAutoTuner extends OpMode {
     }
 
     @Override public void loop() {
+        boolean start = gamepad1.xWasPressed();
         if (gamepad1.b) { finish(State.STOPPED, "B 已停止"); show(); return; }
-        if (gamepad1.xWasPressed() && state != State.SEARCH && state != State.VALIDATE) begin();
+        if (start && state != State.SEARCH && state != State.VALIDATE) begin();
         if (state != State.SEARCH && state != State.VALIDATE) { show(); return; }
         double now = clock.seconds();
         double dt = now - lastSample;
         if (dt > 0.25) { finish(State.FAILED, "采样间隔超过 250ms，结果无效；请排除卡顿后重测"); show(); return; }
-        measured = flywheel.getVelocity();
-        if (!Double.isFinite(measured) || Math.abs(measured) > 2200) {
-            finish(State.FAILED, "测速异常或超过 2200 ticks/s，已停止"); show(); return;
-        }
-        double elapsed = now - phaseStart;
-        double target = phase < 0 ? 1000 : TARGETS[phase];
-        if (phase < 0 && elapsed > 0.8 && measured < 50) {
-            finish(State.FAILED, "未读到有效转速，检查 flywheel 编码器/电机配置"); show(); return;
-        }
-        flywheel.setPower(Range.clip(current.f * target + current.p * (target - measured), 0.0, 1.0));
         if (dt < 0.01) { show(); return; }
         lastSample = now;
+        measured = flywheel.getVelocity();
+        if (!Double.isFinite(measured) || measured < -50 || measured > 2200) {
+            finish(State.FAILED, "测速反向、异常或超过 2200 ticks/s，已停止"); show(); return;
+        }
+        double elapsed = now - phaseStart;
+        double target = phase < 0 ? WARMUP : TARGETS[phase];
+        if (elapsed > 0.8 && measured < 50) {
+            finish(State.FAILED, "未读到有效转速，检查 flywheel 编码器/电机配置"); show(); return;
+        }
         if (now - lastVoltageTime >= 0.5) {
             sampledVoltage = voltage(); lastVoltageTime = now;
         }
@@ -74,18 +79,11 @@ public class FlywheelPFAutoTuner extends OpMode {
                 activeTrial.leadError = stats.rms();
                 activeTrial.leadQualified = stats.rms() <= 80 && Math.abs(target - measured) <= 80;
                 activeTrial.qualified = activeTrial.leadQualified;
-                // 只比较同为 1000 ticks/s 稳速时的电压，避免把启动瞬间压降当成电池漂移。
-                sampledVoltage = voltage();
-                if (activeTrial.qualified && Double.isFinite(sampledVoltage)) {
-                    if (!Double.isFinite(initialVoltage)) initialVoltage = sampledVoltage;
-                    else if (Math.abs(sampledVoltage - initialVoltage) > 0.8) {
-                        finish(State.FAILED, "同速条件下电压变化超过 0.8V，请换稳定电池重测"); show(); return;
-                    }
-                }
+                if (!checkWarmupVoltage()) { show(); return; }
             } else activeTrial.include(stats.result());
             phase++;
             if (phase >= TARGETS.length) completeTrial();
-            else beginPhase(clock.seconds());
+            else beginPhase();
         }
         show();
     }
@@ -93,46 +91,109 @@ public class FlywheelPFAutoTuner extends OpMode {
     private void begin() {
         closeAudit();
         queue.clear();
+        current = null;
         baseline = best = second = latest = null;
         finalist = winner = null;
         stage = completed = validations = 0;
         initialVoltage = Double.NaN;
         sampledVoltage = voltage();
         state = State.SEARCH;
-        runStart = clock.seconds();
+        runStart = lastVoltageTime = clock.seconds();
         try {
-            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-            auditFile = new File(AppUtil.FIRST_FOLDER, "flywheel_pf_trials_" + stamp + ".csv");
+            original = flywheel.getPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER);
+        } catch (UnsupportedOperationException e) {
+            finish(State.FAILED, "无法读取原 SDK PIDF，未开始测试");
+            return;
+        }
+        try {
+            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date());
+            auditFile = new File(AppUtil.FIRST_FOLDER, "flywheel_pf_trials_sdk_" + stamp + ".csv");
             audit = new PrintWriter(new OutputStreamWriter(new FileOutputStream(auditFile), StandardCharsets.UTF_8));
-            audit.println("trial,label,p,f,qualified,score,mean_settled_only_s,worst_tail_rms,worst_directional_overshoot,lead_rms,voltage,settled_count,rms_1500,rms_1800,rms_1200");
+            audit.println("trial,label,p,f,qualified,score,mean_settled_only_s,worst_tail_rms,worst_directional_overshoot,lead_rms,voltage,settled_count,rms_1500,rms_1800,rms_1200,event,retries,baseline_v,reason");
         } catch (IOException e) { finish(State.FAILED, "无法保存实验记录：" + e.getMessage()); return; }
-        queue.add(new Candidate(SEED_P, SEED_F, "实测 PF 基线"));
+        queue.add(new Candidate(SEED_P, SEED_F, "SDK 换算基线"));
         startNext();
     }
 
     private void startNext() {
         current = queue.removeFirst();
+        voltageRetries = 0;
         activeTrial = new Trial(current);
         phase = -1;
-        beginPhase(clock.seconds());
+        try {
+            flywheel.setVelocityPIDFCoefficients(current.p, 0, 0, current.f);
+            PIDFCoefficients actual = flywheel.getPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER);
+            if (!(Math.abs(actual.p - current.p) < 0.001 && Math.abs(actual.f - current.f) < 0.001
+                    && actual.i == 0 && actual.d == 0)) {
+                finish(State.FAILED, "SDK PIDF 回读不一致，已停止");
+                return;
+            }
+        } catch (UnsupportedOperationException e) {
+            finish(State.FAILED, "电机控制器不支持 SDK PIDF");
+            return;
+        }
+        beginPhase();
         status = state == State.VALIDATE ? "前两组复测 " + (validations + 1) + "/4" : current.label;
     }
 
-    private void beginPhase(double now) {
-        phaseStart = lastSample = now;
+    private void beginPhase() {
+        flywheel.setVelocity(phase < 0 ? WARMUP : TARGETS[phase]);
+        phaseStart = lastSample = clock.seconds();
         double duration = phase < 0 ? LEAD_SECONDS : PHASE_SECONDS;
         // 最后一段是降速阶跃，统计反向超调（低于目标），不把正常减速当成超调。
         stats = new Stats(duration, phase < 2);
+    }
+
+    // 仅在 1000 ticks/s 预热结束时比较。重试保留当前 PIDF、搜索队列和已完成的成绩。
+    private boolean checkWarmupVoltage() {
+        sampledVoltage = voltage();
+        String reason;
+        if (!Double.isFinite(sampledVoltage)) {
+            reason = "电压读数无效";
+        } else if (!activeTrial.leadQualified) {
+            // 原本未稳速的候选仍按原规则评分。发生电压异常后，必须重新稳速才能确认恢复。
+            if (voltageRetries == 0) return true;
+            reason = "预热未稳，无法确认电压恢复";
+        } else {
+            if (!Double.isFinite(initialVoltage)) initialVoltage = sampledVoltage;
+            double delta = sampledVoltage - initialVoltage;
+            if (Math.abs(delta) <= VOLTAGE_LIMIT + 1e-9) {
+                if (voltageRetries > 0) status = "电压已恢复，继续当前组";
+                return true;
+            }
+            reason = String.format(Locale.US, "电压偏差 %+.3f V", delta);
+        }
+        if (voltageRetries >= MAX_VOLTAGE_RETRIES) {
+            finish(State.FAILED, reason + "，连续三次未通过，已停止");
+            return false;
+        }
+        voltageRetries++;
+        status = reason + "，重测当前组 " + voltageRetries + "/" + MAX_VOLTAGE_RETRIES;
+        logEvent("RETRY", reason);
+        if (audit.checkError()) {
+            finish(State.FAILED, "实验记录写入失败，已停止");
+            return false;
+        }
+        activeTrial = new Trial(current);
+        beginPhase();
+        return false;
+    }
+
+    private void logEvent(String event, String reason) {
+        audit.printf(Locale.US, "%d,%s,%.9f,%.9f,,,,,,,%.3f,,,,,%s,%d,%.3f,\"%s\"%n",
+                completed + 1, current.label, current.p, current.f, sampledVoltage,
+                event, voltageRetries, initialVoltage, reason.replace("\"", "\"\""));
+        audit.flush();
     }
 
     private void completeTrial() {
         latest = activeTrial;
         latest.complete();
         completed++;
-        audit.printf(Locale.US, "%d,%s,%.9f,%.9f,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%.3f,%d,%.3f,%.3f,%.3f%n",
+        audit.printf(Locale.US, "%d,%s,%.9f,%.9f,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%.3f,%d,%.3f,%.3f,%.3f,COMPLETE,%d,%.3f,%n",
                 completed, current.label, current.p, current.f, latest.qualified, latest.score,
                 latest.meanSettling(), latest.worstRms, latest.worstOvershoot, latest.leadError, sampledVoltage,
-                latest.settled, latest.rms[0], latest.rms[1], latest.rms[2]);
+                latest.settled, latest.rms[0], latest.rms[1], latest.rms[2], voltageRetries, initialVoltage);
         audit.flush();
         if (audit.checkError()) { finish(State.FAILED, "实验记录写入失败，已停止"); return; }
         if (state == State.VALIDATE) {
@@ -143,7 +204,7 @@ public class FlywheelPFAutoTuner extends OpMode {
                 queueRetests(second);
             } else if (validations == 4) {
                 if (finalist.betterThan(winner)) winner = finalist;
-                flywheel.setPower(0);
+                stopAndRestore();
                 saveWinner();
                 return;
             }
@@ -164,16 +225,16 @@ public class FlywheelPFAutoTuner extends OpMode {
         Candidate pivot = best.candidate;
         switch (stage++) {
             case 0:
-                for (double f : new double[]{0.00020, 0.00023, 0.00030, 0.00035, 0.00050})
-                    queue.add(new Candidate(SEED_P, f, "F 粗搜"));
+                for (double factor : new double[]{0.25, 0.0625, 0.015625, 0.00390625, 2})
+                    queue.add(new Candidate(SEED_P * factor, SEED_F, "P 粗搜"));
                 break;
             case 1:
-                for (double p : new double[]{0.012, 0.015, 0.021, 0.024})
-                    queue.add(new Candidate(p, pivot.f, "P 粗搜"));
+                for (double factor : new double[]{0.85, 1.15, 1.5, 2})
+                    queue.add(new Candidate(pivot.p, SEED_F * factor, "F 粗搜"));
                 break;
             case 2:
-                queue.add(new Candidate(pivot.p * 0.9, pivot.f, "P 精搜-"));
-                queue.add(new Candidate(pivot.p * 1.1, pivot.f, "P 精搜+"));
+                queue.add(new Candidate(pivot.p * 0.65, pivot.f, "P 精搜-"));
+                queue.add(new Candidate(pivot.p * 1.35, pivot.f, "P 精搜+"));
                 queue.add(new Candidate(pivot.p, pivot.f * 0.94, "F 精搜-"));
                 queue.add(new Candidate(pivot.p, pivot.f * 1.06, "F 精搜+"));
                 break;
@@ -195,7 +256,9 @@ public class FlywheelPFAutoTuner extends OpMode {
         String name = passed ? "flywheel_pf_autotune" : "flywheel_pf_candidate";
         Candidate c = winner.candidate;
         Properties result = new Properties();
-        result.setProperty("mode", "POWER_PF");
+        result.setProperty("mode", "SDK_PIDF");
+        result.setProperty("i", "0");
+        result.setProperty("d", "0");
         result.setProperty("passed", Boolean.toString(passed));
         result.setProperty("p", Double.toString(c.p));
         result.setProperty("f", Double.toString(c.f));
@@ -212,13 +275,13 @@ public class FlywheelPFAutoTuner extends OpMode {
         File temporary = new File(AppUtil.FIRST_FOLDER, name + ".properties.tmp");
         try {
             try (Writer out = new OutputStreamWriter(new FileOutputStream(temporary), StandardCharsets.UTF_8)) {
-                result.store(out, "Shoot power PF, no load, see passed for validation status");
+                result.store(out, "SDK velocity PIDF, no load, see passed for validation status");
             }
             if (!temporary.renameTo(file)) throw new IOException("无法替换结果文件");
             try (PrintWriter out = new PrintWriter(new OutputStreamWriter(
                     new FileOutputStream(new File(AppUtil.FIRST_FOLDER, name + ".txt")), StandardCharsets.UTF_8))) {
                 out.println(passed ? "两轮复测通过" : "仅供参考，未通过两轮复测，不覆盖已验收参数");
-                out.printf(Locale.US, "public static double P = %.10f;%npublic static double F = %.10f;%n", c.p, c.f);
+                out.printf(Locale.US, "flywheel.setVelocityPIDFCoefficients(%.9f, 0, 0, %.9f);%n", c.p, c.f);
                 out.printf(Locale.US, "复测通过 %d/2，最差尾窗 RMS %.2f ticks/s，达稳 %d/6，达稳档平均耗时 %s%n",
                         winner.passes, winner.worstRms, winner.settled, timeText(winner.meanSettling()));
                 out.printf(Locale.US, "三次平均评分 %.3f，基线首测 %.3f，越低越好%n", winner.meanScore(), baseline.score);
@@ -237,10 +300,22 @@ public class FlywheelPFAutoTuner extends OpMode {
         double v = battery == null ? Double.NaN : battery.getVoltage();
         return Double.isFinite(v) && v > 0 ? v : Double.NaN;
     }
+    private void stopAndRestore() {
+        if (original == null) return;
+        flywheel.setVelocity(0);
+        flywheel.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, original);
+        original = null;
+    }
     private void finish(State end, String message) {
         state = end; status = message; queue.clear();
-        if (flywheel != null) flywheel.setPower(0);
-        closeAudit();
+        try {
+            stopAndRestore();
+        } finally {
+            if (audit != null && current != null && (end == State.FAILED || end == State.STOPPED)) {
+                logEvent(end.name(), message);
+            }
+            closeAudit();
+        }
     }
     private void closeAudit() { if (audit != null) { audit.close(); audit = null; } }
     @Override public void stop() { finish(State.STOPPED, "已停止，已保存结果仍保留"); }
@@ -258,14 +333,16 @@ public class FlywheelPFAutoTuner extends OpMode {
         } else {
             telemetry.addLine("空载，X 开始/重测，B 停止。1000 预热 → 1500 → 1800 → 1200");
             telemetry.addLine("14 组搜索，前两组各复测两次。尾窗 RMS ≤40，连续 0.3s 误差 ≤40，超调 ≤180");
-            if (current != null) telemetry.addData("Candidate P / F", "%.10f / %.10f", current.p, current.f);
-            telemetry.addData("Target / measured", "%.0f / %.1f", phase < 0 ? 1000 : TARGETS[Math.min(phase, TARGETS.length-1)], measured);
+            telemetry.addData("SDK seed P / F", "%.6f / %.6f", SEED_P, SEED_F);
+            if (current != null) telemetry.addData("Candidate P / F", "%.6f / %.6f", current.p, current.f);
+            double target = original == null ? 0 : phase < 0 ? WARMUP : TARGETS[phase];
+            telemetry.addData("Target / measured", "%.0f / %.1f", target, measured);
             if (best != null) telemetry.addData("初测最佳 P / F", "%.10f / %.10f", best.candidate.p, best.candidate.f);
             if (latest != null) telemetry.addData("上轮评分 / 达稳档数 / 最差 RMS", "%.2f / %d/3 / %.1f",
                     latest.score, latest.settled, latest.worstRms);
         }
         telemetry.addData("Elapsed (s)", state == State.IDLE ? 0 : clock.seconds() - runStart);
-        telemetry.addData("Voltage", sampledVoltage);
+        telemetry.addData("Voltage / baseline (V)", "%.3f / %.3f", sampledVoltage, initialVoltage);
         telemetry.addData("Trial CSV", auditFile);
         telemetry.update();
     }
@@ -273,7 +350,7 @@ public class FlywheelPFAutoTuner extends OpMode {
     static final class Candidate {
         final double p, f; final String label;
         Candidate(double p, double f, String label) {
-            if (!Double.isFinite(p) || !Double.isFinite(f) || p < 0 || p > 0.03 || f <= 0 || f > 0.001)
+            if (!Double.isFinite(p) || !Double.isFinite(f) || p < 0 || p > 2000 || f <= 0 || f > 100)
                 throw new IllegalArgumentException("P/F 超出搜索范围");
             this.p = p; this.f = f; this.label = label;
         }

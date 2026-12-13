@@ -46,6 +46,8 @@ public class Constants {
     );
 
     public static Follower createFollower(HardwareMap hardwareMap) {
+        // 新一轮自动或 Pedro 调参开始，之前的自动位姿失效。
+        Pinpoint.clearAutoPose();
         // Pedro 2.1.2 的速度设置不会重算轮向量，创建底盘前同步实测速度比。
         mecanumConstants.setFrontLeftVector(new Vector(1,
                 Math.atan2(-mecanumConstants.yVelocity, mecanumConstants.xVelocity)));

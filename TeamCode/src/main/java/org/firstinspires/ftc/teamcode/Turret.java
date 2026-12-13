@@ -23,7 +23,8 @@ public class Turret {
     /** Robot-center to turret-center distance; positive means behind the robot. */
     public static double TURRET_REAR_OFFSET_IN = 1.77;
     public static double TURRET_ANGLE_SIGN = 1.0;
-    public static double TURRET_MIN_SAFE_ANGLE = -180.0;
+    // Turret Limit Test：右限 0.4375，左限 0.9538（双舵机基准位置）。
+    public static double TURRET_MIN_SAFE_ANGLE = -24.79;
     public static double TURRET_MAX_SAFE_ANGLE = 180.0;
 
     // Aiming behavior.
@@ -68,21 +69,24 @@ public class Turret {
     public void init(HardwareMap hardwareMap) {
         yawOffsetDeg = 0;
         omegaFilterInitialized = false;
+        double previousAngle = initServos(hardwareMap);
+        pp = hardwareMap.get(GoBildaPinpointDriver.class, "pp");
+        filteredTargetAngle = previousAngle;
+        lastUpdateNanos = System.nanoTime();
+        commandTurretAngle(filteredTargetAngle);
+    }
+
+    /** 只绑定云台，返回上次指令估算的角度，不移动舵机。 */
+    public double initServos(HardwareMap hardwareMap) {
         leftturret = hardwareMap.get(Servo.class, "leftturret");
         rightturret = hardwareMap.get(Servo.class, "rightturret");
         leftturret.setDirection(Servo.Direction.FORWARD);
         rightturret.setDirection(Servo.Direction.FORWARD);
         lastWrittenServo1Position = lastWrittenServo2Position = Double.NaN;
-        pp = hardwareMap.get(GoBildaPinpointDriver.class, "pp");
-        // 沿用 SDK 最近的双舵机命令；不初始化、归零或刷新 PP。
         double previousBase = (leftturret.getPosition() + rightturret.getPosition()) * 0.5;
         double previousAngle = (previousBase - 0.5 - TURRET_SERVO_OFFSET)
                 * TURRET_SERVO_RANGE_DEG / (TURRET_ANGLE_SIGN * TURRET_GEAR_RATIO);
-        if (isAngleSafe(previousAngle)) {
-            filteredTargetAngle = previousAngle;
-            lastUpdateNanos = System.nanoTime();
-            commandTurretAngle(filteredTargetAngle);
-        } else center();
+        return isAngleSafe(previousAngle) ? previousAngle : 0;
     }
 
     /** 主循环先刷新 PP；自动按所在半场选目标。 */
@@ -201,15 +205,14 @@ public class Turret {
         return lastServo2Position;
     }
 
-    private void commandTurretAngle(double angleDeg) {
-        double basePosition = 0.5
-                + TURRET_ANGLE_SIGN * angleDeg * TURRET_GEAR_RATIO / TURRET_SERVO_RANGE_DEG
-                + TURRET_SERVO_OFFSET;
-        lastServoPosition = quantize(Range.clip(basePosition, 0.0, 1.0));
-        lastServo1Position = quantize(Range.clip(
-                basePosition + TURRET_SERVO_INTERLOCK_OFFSET, 0.0, 1.0));
-        lastServo2Position = quantize(Range.clip(
-                basePosition - TURRET_SERVO_INTERLOCK_OFFSET, 0.0, 1.0));
+    public boolean commandTurretAngle(double angleDeg) {
+        if (!isAngleSafe(angleDeg)) return false;
+        double a = servoPosition(TURRET_MIN_SAFE_ANGLE);
+        double b = servoPosition(TURRET_MAX_SAFE_ANGLE);
+        // 先取整再限位，避免左限 0.9538 被向外取整到 0.9540。
+        lastServoPosition = Range.clip(quantize(servoPosition(angleDeg)), Math.min(a, b), Math.max(a, b));
+        lastServo1Position = lastServoPosition + TURRET_SERVO_INTERLOCK_OFFSET;
+        lastServo2Position = lastServoPosition - TURRET_SERVO_INTERLOCK_OFFSET;
 
         if (lastServo1Position != lastWrittenServo1Position) {
             leftturret.setPosition(lastServo1Position);
@@ -219,12 +222,17 @@ public class Turret {
             rightturret.setPosition(lastServo2Position);
             lastWrittenServo2Position = lastServo2Position;
         }
+        return true;
+    }
+
+    private static double servoPosition(double angleDeg) {
+        return 0.5
+                + TURRET_ANGLE_SIGN * angleDeg * TURRET_GEAR_RATIO / TURRET_SERVO_RANGE_DEG
+                + TURRET_SERVO_OFFSET;
     }
 
     private static boolean isAngleSafe(double angleDeg) {
-        double basePosition = 0.5
-                + TURRET_ANGLE_SIGN * angleDeg * TURRET_GEAR_RATIO / TURRET_SERVO_RANGE_DEG
-                + TURRET_SERVO_OFFSET;
+        double basePosition = servoPosition(angleDeg);
         double servo1Position = basePosition + TURRET_SERVO_INTERLOCK_OFFSET;
         double servo2Position = basePosition - TURRET_SERVO_INTERLOCK_OFFSET;
         return Double.isFinite(angleDeg)

@@ -10,7 +10,8 @@ import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.Range;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
-import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
+import org.firstinspires.ftc.teamcode.Auto.Position;
+import org.firstinspires.ftc.teamcode.Board;
 import org.firstinspires.ftc.teamcode.Drive;
 import org.firstinspires.ftc.teamcode.Pinpoint;
 import org.firstinspires.ftc.teamcode.Shoot;
@@ -19,16 +20,14 @@ import org.firstinspires.ftc.teamcode.Shoot;
 @TeleOp(name = "Shoot Board Curve Fit", group = "Tuning")
 public class ShootBoardCurveFit extends OpMode {
     public static double TARGET_TICKS_S = 1500;
-    private static final double BOARD_MIN = 0.66, BOARD_MAX = 1.0;
     private static final double MAX_SPEED = 1900;
     private static final double DRIVE_POWER = 0.35;
     private final Pinpoint pinpoint = new Pinpoint();
     private final Drive drive = new Drive();
-    private static final Pose2D ZERO = new Pose2D(DistanceUnit.INCH, 0, 0, AngleUnit.DEGREES, 0);
     private DcMotorEx flywheel, intake, trans;
     private Servo board;
     private double boardPosition;
-    private boolean enabled;
+    private boolean enabled, poseApplied;
 
     @Override public void init() {
         drive.init(hardwareMap);
@@ -43,17 +42,23 @@ public class ShootBoardCurveFit extends OpMode {
         hardwareMap.get(Servo.class, "gate").setPosition(0.3);
         hardwareMap.get(Servo.class, "flowertaker").setPosition(0.6);
         board = hardwareMap.get(Servo.class, "board");
-        boardPosition = BOARD_MAX;
+        boardPosition = Board.BOARD_INIT_POSITION;
         board.setPosition(boardPosition);
         pinpoint.init(hardwareMap);
+        poseApplied = false;
         telemetry.setMsTransmissionInterval(100);
-        pinpoint.update();
+        updatePosition();
         show();
     }
 
     private void updatePosition() {
-        if (gamepad1.aWasPressed()) Pinpoint.pp.setPosition(ZERO);
+        if (gamepad1.aWasPressed()) poseApplied = false;
         pinpoint.update();
+        if (!poseApplied && Pinpoint.pp.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY) {
+            pinpoint.setPose(Position.START_POSE_1);
+            poseApplied = true;
+            pinpoint.update();
+        }
     }
 
     @Override public void init_loop() {
@@ -71,7 +76,7 @@ public class ShootBoardCurveFit extends OpMode {
                 + 20 * ((gamepad1.dpadUpWasPressed() ? 1 : 0) - (gamepad1.dpadDownWasPressed() ? 1 : 0)), 0, MAX_SPEED) : 1500;
         int boardStep = (gamepad1.dpadRightWasPressed() ? 1 : 0) - (gamepad1.dpadLeftWasPressed() ? 1 : 0);
         if (boardStep != 0) {
-            boardPosition = Range.clip(boardPosition + 0.005 * boardStep, BOARD_MIN, BOARD_MAX);
+            boardPosition = Board.clipPosition(boardPosition + 0.005 * boardStep);
             board.setPosition(boardPosition);
         }
         if (gamepad1.xWasPressed()) enabled = !enabled;
@@ -99,12 +104,13 @@ public class ShootBoardCurveFit extends OpMode {
     }
 
     private void show() {
-        boolean ready = Pinpoint.pp.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
+        boolean ready = poseApplied && Pinpoint.pp.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
         telemetry.addData("Target / Current velocity (ticks/s)", "%.0f / %.1f",
                 TARGET_TICKS_S, flywheel.getVelocity());
         telemetry.addData("Board position", "%.3f", boardPosition);
         telemetry.addData("Distance (in)", "%.2f", ready ? Math.hypot(
-                Pinpoint.pp.getPosX(DistanceUnit.INCH), Pinpoint.pp.getPosY(DistanceUnit.INCH)) : Double.NaN);
+                Position.GOAL_1.getX() - Pinpoint.pp.getPosX(DistanceUnit.INCH),
+                Position.GOAL_1.getY() - Pinpoint.pp.getPosY(DistanceUnit.INCH)) : Double.NaN);
         telemetry.addData("Angle (deg)", "%.1f", ready ? Pinpoint.pp.getHeading(AngleUnit.DEGREES) : Double.NaN);
         telemetry.update();
     }
