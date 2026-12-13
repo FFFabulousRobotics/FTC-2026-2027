@@ -12,16 +12,20 @@ import org.firstinspires.ftc.teamcode.Auto.Position;
 
 @Configurable
 public class Shoot {
+    public static final double STATIC_VELOCITY = 1480;
+
     // 按距离递增排列。每行是一组实测值，背板和飞轮共用同一组距离节点。
     //    距离 (in)   Board   飞轮 (ticks/s)
     private static final double[][] SHOT_TABLE = {
-            {20.00,  0.655,  1400},
-            {25.00,  0.705,  1400},
-            {30.00,  0.925,  1500},
-            {40.00,  0.910,  1480},
-            {47.03,  0.930,  1540},
-            {50.00,  0.925,  1520},
-            {68.00,  0.935,  1580}
+            {20.21,  0.685,  1380},
+            {29.95,  0.790,  1420},
+            {35.19,  0.850,  1400},
+            {40.54,  0.875,  1440},
+            {46.91,  Board.STATIC_POSITION,  STATIC_VELOCITY},
+            {50.01,  0.940,  1500},
+            {55.19,  0.940,  1500},
+            {66.36,  0.935,  1540},
+            {87.53,  0.940,  1620}
     };
     private static final int BOARD_POSITION = 1;
     private static final int FLYWHEEL_VELOCITY = 2;

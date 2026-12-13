@@ -11,7 +11,8 @@ public class Board {
 
     public static final double BOARD_INIT_POSITION = 0.94;
     public static final double BOARD_MIN_POSITION = 0.57;
-    // Board Compensation Tuner 在 47.03 in 的实测值，Static 也使用这组板位。
+    public static final double STATIC_POSITION = 0.895;
+    // 沿用原补偿测试的下降量，独立于 Static 固定板位。
     public static final double COMPENSATION_START_POSITION = 0.930;
     public static final double COMPENSATION_END_POSITION = 0.800;
     private static final double SHOT_DROP = COMPENSATION_START_POSITION - COMPENSATION_END_POSITION;

@@ -16,7 +16,7 @@ public class StaticManualOpMode extends ManualOpMode {
         useCurves = false;
         compensateBoard = false;
         shoot.setShootMode(false);
-        board.init(hardwareMap, Board.COMPENSATION_START_POSITION);
+        board.init(hardwareMap, Board.STATIC_POSITION);
 
         // Static 直接锁定两只舵机，切换发射模式时不参与自动瞄准。
         Servo left = hardwareMap.get(Servo.class, "leftturret");
@@ -39,7 +39,7 @@ public class StaticManualOpMode extends ManualOpMode {
         }
         Shoot.distance();
         board.updateFixed(compensationSeconds);
-        return shoot.updateFixed(1540);
+        return shoot.updateFixed(Shoot.STATIC_VELOCITY);
     }
 
     @Override

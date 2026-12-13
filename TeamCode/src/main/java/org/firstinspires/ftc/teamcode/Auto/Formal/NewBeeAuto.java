@@ -24,7 +24,7 @@ import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 
 @Autonomous(name = "NewBeeAuto", group = "Auto")
 public class NewBeeAuto extends OpMode {
-    private enum State { WARMUP, SHOOT_PRE, SHOOT, TO_PRE, PRE, INTAKING, COLLECT, TO_SHOOT, PARK, DONE }
+    private enum State { WARMUP, SHOOT_PRE, SHOOT, KICK, TO_PRE, PRE, INTAKING, COLLECT, TO_SHOOT, PARK, DONE }
 
     protected Follower follower;
     private Pose lastPose;
@@ -40,6 +40,10 @@ public class NewBeeAuto extends OpMode {
     private static final Pose TURN_2 = new Pose(47.17, 109);
     private static final double TURN_POWER = 0.45;
     private static final double INTAKE_POWER = 0.30;
+    private static final double ROCK_POWER = 0.20;
+    private static final double ROCK_BACK_IN = 2.0;
+    private static final double ROCK_TOTAL_ADVANCE_IN = 0.75;
+    private int rockStep;
     private State state;
     private int shots;
     private Pose pre, taking;
@@ -91,7 +95,7 @@ public class NewBeeAuto extends OpMode {
         follower.update();
         lastPose = follower.getPose();
         double dt = timer.seconds();
-        if (!pathOnly && state != State.PARK && state != State.DONE) {
+        if (!pathOnly && shots < totalShots()) {
             double velocity = shoot.update();
             board.update(state == State.SHOOT ? dt : 0.0);
             flowerTaker.update();
@@ -113,21 +117,27 @@ public class NewBeeAuto extends OpMode {
                 break;
             case SHOOT:
                 if (dt >= TimeConstants.SHOOT_WAIT) {
+                    shots++;
                     if (!pathOnly) {
                         gate.close();
-                        intake.stop();
+                        intake.kick();
+                        if (shots == totalShots()) shoot.stop();
                     }
-                    shots++;
+                    enter(State.KICK);
+                } else if (!pathOnly && dt >= TimeConstants.SHOOT_FEED_DELAY) {
+                    intake.feed();
+                }
+                break;
+            case KICK:
+                if (dt >= TimeConstants.KICK_WAIT) {
+                    if (!pathOnly) intake.stop();
                     if (shots == totalShots()) {
-                        if (!pathOnly) shoot.stop();
                         toPark();
                         enter(State.PARK);
                     } else {
                         toPickup(shots);
                         enter(State.TO_PRE);
                     }
-                } else if (!pathOnly && dt >= TimeConstants.SHOOT_FEED_DELAY) {
-                    intake.feed();
                 }
                 break;
             case TO_PRE:
@@ -149,17 +159,23 @@ public class NewBeeAuto extends OpMode {
                 }
                 break;
             case INTAKING:
-                if (!follower.isBusy()) enter(State.COLLECT);
+                if (!follower.isBusy()) {
+                    rockStep = -1;
+                    enter(State.COLLECT);
+                    rockIntake(0);
+                }
                 break;
             case COLLECT:
-                if (dt >= TimeConstants.INTAKE_WAIT) {
+                if (dt < TimeConstants.INTAKE_WAIT) {
+                    rockIntake(dt);
+                } else {
                     if (!pathOnly) {
                         if (useFlowerTaker) flowerTaker.closetheTaker();
                         intake.stop();
                     }
-                    // Visualizer 的直线离花段和后续曲线合成同一条返程路径。
+                    // 从晃动结束时的实测位姿退回预备点，接原返程曲线。
                     PathBuilder path = follower.pathBuilder()
-                            .addPath(new BezierLine(taking, pre))
+                            .addPath(new BezierLine(lastPose, pre))
                             .setConstantHeadingInterpolation(pre.getHeading());
                     toShoot(shots, path);
                     enter(State.TO_SHOOT);
@@ -177,6 +193,26 @@ public class NewBeeAuto extends OpMode {
 
         reportPath();
         telemetry.update();
+    }
+
+    private void rockIntake(double seconds) {
+        double progress = seconds / (TimeConstants.INTAKE_WAIT / TimeConstants.INTAKE_ROCK_CYCLES);
+        int cycle = (int) progress;
+        boolean back = progress < cycle + TimeConstants.INTAKE_BACK_FRACTION;
+        int step = cycle * 2 + (back ? 0 : 1);
+        if (step == rockStep) return;
+        rockStep = step;
+
+        // 以实测吸取点为基准，每轮退 2 in、进 2.15 in，避免用上一轮的停车误差累加目标。
+        double advance = ROCK_TOTAL_ADVANCE_IN / TimeConstants.INTAKE_ROCK_CYCLES;
+        double offset = back ? cycle * advance - ROCK_BACK_IN : (cycle + 1) * advance;
+        double heading = pre.getHeading();
+        Pose target = new Pose(taking.getX() + offset * Math.cos(heading),
+                taking.getY() + offset * Math.sin(heading), heading);
+        follower.followPath(follower.pathBuilder()
+                .addPath(new BezierLine(lastPose, target))
+                .setConstantHeadingInterpolation(heading)
+                .build(), ROCK_POWER, false);
     }
 
     protected void reportPath() {
